@@ -19,6 +19,12 @@ const patientNumber = document.querySelector("#patient-number");
 const continueLink = document.querySelector("#continue-link");
 const verificationNotice = document.querySelector("#verification-notice");
 const formTitle = document.querySelector("#form-title");
+const stepPanels = [...document.querySelectorAll("[data-registration-step]")];
+const progressSteps = [...document.querySelectorAll("[data-progress-step]")];
+const progressFill = document.querySelector("#registration-progress-fill");
+const profileModal = document.querySelector("#google-profile-modal");
+const profileFormHost = document.querySelector("#google-profile-form-host");
+let activeStep = 0;
 let working = false;
 const today = new Date();
 form.elements.birthDate.max = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
@@ -81,6 +87,56 @@ function validate(values, email, password, confirmPassword, requiresCredentials)
   return "";
 }
 
+function setActiveStep(index, focus = true) {
+  activeStep = Math.max(0, Math.min(stepPanels.length - 1, index));
+  stepPanels.forEach((panel, panelIndex) => { panel.hidden = panelIndex !== activeStep; });
+  progressSteps.forEach((step, stepIndex) => {
+    if (stepIndex === activeStep) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+    step.classList.toggle("is-complete", stepIndex < activeStep);
+  });
+  progressFill.style.width = ((activeStep + 1) / stepPanels.length * 100) + "%";
+  setMessage(errorBox, "");
+  if (focus) stepPanels[activeStep].querySelector("input:not(:disabled), select:not(:disabled), button:not(:disabled)")?.focus({ preventScroll: true });
+}
+
+function validateStep(index) {
+  const values = formValues();
+  const currentUser = auth.currentUser;
+  if (index === 0) {
+    const email = String(form.elements.email.value || currentUser?.email || "").trim();
+    if (!values.firstName || !values.lastName) return "Saisissez votre prénom et votre nom.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return "Saisissez une adresse e-mail valide.";
+    if (!currentUser && String(form.elements.password.value || "").length < 6) return "Choisissez un mot de passe d’au moins 6 caractères.";
+    if (!currentUser && form.elements.password.value !== form.elements.confirmPassword.value) return "Les mots de passe ne correspondent pas.";
+  }
+  if (index === 1 && (!values.addressLine || !values.country || !values.department || !values.commune)) return "Complétez votre adresse, votre pays, votre département et votre commune.";
+  if (index === 2) {
+    const birthDate = new Date(values.birthDate + "T00:00:00.000Z");
+    if (!values.birthDate || Number.isNaN(birthDate.getTime()) || birthDate.toISOString().slice(0, 10) !== values.birthDate || birthDate.getTime() > Date.now()) return "Saisissez une date de naissance valide.";
+    if (!/^\+?[0-9\s().-]{7,24}$/.test(values.phone)) return "Saisissez un numéro de téléphone valide.";
+    if (!values.termsAccepted) return "Vous devez accepter les conditions et confirmer avoir lu la politique de confidentialité.";
+  }
+  return "";
+}
+
+form.addEventListener("click", (event) => {
+  const nextButton = event.target.closest("[data-registration-next]");
+  const previousButton = event.target.closest("[data-registration-previous]");
+  if (nextButton) {
+    const message = validateStep(activeStep);
+    if (message) { setMessage(errorBox, message); return; }
+    setActiveStep(activeStep + 1);
+  } else if (previousButton) {
+    setActiveStep(activeStep - 1);
+  }
+});
+
+profileModal.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  setMessage(statusBox, "Terminez les étapes du profil pour accéder à votre espace patient.");
+});
+
 function fillFromUser(user) {
   const parts = String(user.displayName || "").trim().split(/\s+/);
   if (parts.length > 1 && !form.elements.firstName.value) form.elements.firstName.value = parts.slice(0, -1).join(" ");
@@ -96,9 +152,13 @@ function enterCompletionMode(user) {
   accountNotice.textContent = "Compte connecté : " + (user.email || user.displayName || "compte Google") + ". Complétez les renseignements du profil patient.";
   formTitle.textContent = "Finalisez votre profil patient";
   fillFromUser(user);
+  if (form.parentElement !== profileFormHost) profileFormHost.append(form);
+  setActiveStep(0, false);
+  if (!profileModal.open) profileModal.showModal();
 }
 
 function showSuccess(result, user, verificationMessage) {
+  if (profileModal.open) profileModal.close();
   patientNumber.textContent = result.patientNumber;
   continueLink.href = safeNext();
   form.hidden = true;
@@ -126,6 +186,11 @@ form.addEventListener("submit", async (event) => {
   setMessage(errorBox, "");
   setMessage(statusBox, "");
   const currentUser = auth.currentUser;
+  const currentStepError = validateStep(activeStep);
+  if (currentStepError) {
+    setMessage(errorBox, currentStepError);
+    return;
+  }
   const values = formValues();
   const email = String(form.elements.email.value || currentUser?.email || "").trim();
   const password = String(form.elements.password.value || "");
@@ -185,10 +250,12 @@ googleButton.addEventListener("click", async () => {
     await getAppCheckToken();
     const provider = new firebaseAuthActions.GoogleAuthProvider();
     const user = (await firebaseAuthActions.signInWithPopup(auth, provider)).user;
-    enterCompletionMode(user);
     const result = await initializePatientProfile(user);
     if (result.profileComplete) showSuccess(result, user);
-    else setMessage(statusBox, "Votre numéro patient " + result.patientNumber + " est attribué. Complétez les champs ci-dessous pour finaliser le profil.");
+    else {
+      enterCompletionMode(user);
+      setMessage(statusBox, "Votre numéro patient " + result.patientNumber + " est attribué. Complétez les étapes pour finaliser le profil.");
+    }
   } catch (error) {
     setMessage(errorBox, errorMessage(error));
     if (auth.currentUser) enterCompletionMode(auth.currentUser);
@@ -198,6 +265,8 @@ googleButton.addEventListener("click", async () => {
     submitButton.disabled = false;
   }
 });
+
+setActiveStep(0, false);
 
 const params = new URLSearchParams(window.location.search);
 const loginLink = document.querySelector("#login-link");

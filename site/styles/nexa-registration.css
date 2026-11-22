@@ -1,0 +1,190 @@
+body.nexa-registration-page {
+  min-width: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  overflow-x: hidden;
+  color: #17362f;
+  background: #f4f8f6;
+  font-family: Inter, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+.nexa-registration,
+.nexa-registration * { box-sizing: border-box; }
+
+.nexa-registration {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(360px, .88fr);
+  min-height: 100vh;
+  min-height: 100svh;
+  background: #f4f8f6;
+}
+
+.nexa-registration__panel {
+  display: flex;
+  min-width: 0;
+  min-height: 100vh;
+  min-height: 100svh;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(1.2rem, 3vw, 2.7rem) clamp(1.2rem, 4.5vw, 4.5rem);
+  background: #f4f8f6;
+}
+
+.nexa-registration__topbar,
+.nexa-registration__brand { display: flex; align-items: center; }
+.nexa-registration__topbar { justify-content: space-between; gap: 1rem; }
+.nexa-registration__brand { gap: .72rem; color: #173d36; text-decoration: none; }
+.nexa-registration__brand-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; color: #fff; background: #0f6957; box-shadow: 0 5px 14px rgba(15,105,87,.2); font-size: 1rem; }
+.nexa-registration__brand-name { display: grid; gap: .18rem; font-size: .98rem; font-weight: 900; letter-spacing: .065em; line-height: 1; }
+.nexa-registration__brand-name small { color: #658078; font-size: .57rem; font-weight: 800; letter-spacing: .14em; }
+.nexa-registration__home { display: grid; width: 42px; height: 42px; flex: 0 0 42px; place-items: center; border: 1px solid #dbe5e1; border-radius: 50%; background: #f8fbf9; transition: background .18s ease, border-color .18s ease, transform .18s ease; }
+.nexa-registration__home img { display: block; width: 23px; height: 23px; object-fit: contain; }
+.nexa-registration__home:hover { transform: translateY(-1px); border-color: #9ac8b8; background: #eef7f3; }
+.nexa-registration__brand:focus-visible,
+.nexa-registration__home:focus-visible,
+.nexa-registration__field input:focus-visible,
+.nexa-registration__field select:focus-visible,
+.nexa-registration__checkbox input:focus-visible,
+.nexa-registration__submit:focus-visible,
+.nexa-registration__google:focus-visible,
+.nexa-registration__step-button:focus-visible,
+.nexa-registration__switch a:focus-visible { outline: 3px solid #62b99c; outline-offset: 3px; }
+
+.nexa-registration__content { width: min(100%, 760px); margin: auto; padding-block: clamp(1.5rem, 3.5vh, 2.7rem); }
+.nexa-registration__eyebrow { margin: 0 0 .55rem; color: #0f806b; font-size: .68rem; font-weight: 850; letter-spacing: .14em; }
+.nexa-registration__content > h1.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.nexa-registration__content > #account-notice { margin-bottom: 1rem; }
+
+.nexa-registration__form { display: grid; gap: .85rem; }
+.nexa-registration__step { display: grid; min-width: 0; gap: .9rem; padding: clamp(1.1rem, 2.6vw, 1.65rem); border: 1px solid #e1eae6; border-radius: 19px; background: #fff; box-shadow: 0 12px 34px rgba(22, 57, 47, .055); }
+.nexa-registration__progress { display: grid; gap: .55rem; padding: .15rem .15rem 0; }
+.nexa-registration__progress ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; padding: 0; margin: 0; list-style: none; }
+.nexa-registration__progress li { display: flex; min-width: 0; align-items: center; gap: .48rem; color: #82918b; font-size: .75rem; }
+.nexa-registration__progress li > span { display: grid; width: 28px; height: 28px; flex: 0 0 28px; place-items: center; border: 1px solid #dce7e2; border-radius: 50%; color: #778780; background: #fff; font-size: .67rem; font-weight: 800; }
+.nexa-registration__progress li[aria-current="step"] { color: #17624f; font-weight: 800; }
+.nexa-registration__progress li[aria-current="step"] > span,
+.nexa-registration__progress li.is-complete > span { border-color: #d8eee5; color: #0f6957; background: #e5f4ed; }
+.nexa-registration__progress-track { height: 3px; overflow: hidden; border-radius: 99px; background: #edf2ef; }
+.nexa-registration__progress-track > span { display: block; width: 0; height: 100%; border-radius: inherit; background: #16856d; transition: width .2s ease; }
+.nexa-registration__step-actions { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: .75rem; }
+.nexa-registration__step-actions--end { justify-content: flex-end; }
+.nexa-registration__step-button { display: inline-flex; min-width: 120px; min-height: 45px; align-items: center; justify-content: center; padding: .65rem 1rem; border: 1px solid #d5e1dc; border-radius: 999px; color: #31564b; background: #fff; font: inherit; font-size: .82rem; font-weight: 800; cursor: pointer; }
+.nexa-registration__step-button:hover { border-color: #93bdae; background: #f6fbf8; }
+.nexa-registration__step-button--primary { border-color: #123b33; color: #fff; background: #123b33; }
+.nexa-registration__step-button--primary:hover { border-color: #0b2f29; color: #fff; background: #0b2f29; }
+.nexa-registration__form[hidden],
+.nexa-registration__step[hidden],
+.nexa-registration__credentials[hidden],
+.nexa-registration__social[hidden],
+.nexa-registration__success[hidden] { display: none !important; }
+.nexa-registration__group { min-width: 0; margin: 0; padding: 0; border: 0; background: transparent; }
+.nexa-registration__group legend { padding: 0 .35rem 0 0; color: #173d36; font-size: .98rem; font-weight: 850; letter-spacing: -.015em; }
+.nexa-registration__group legend > span { display: inline-grid; width: 27px; height: 27px; margin-right: .48rem; place-items: center; border-radius: 50%; color: #0f6957; background: #e5f4ed; font-size: .68rem; }
+.nexa-registration__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem .8rem; }
+.nexa-registration__grid--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.nexa-registration__credentials { grid-column: 1 / -1; display: grid; gap: .7rem; min-width: 0; }
+.nexa-registration__field { display: grid; min-width: 0; align-content: start; gap: .4rem; color: #294b41; font-size: .8rem; font-weight: 750; }
+.nexa-registration__field .required { color: #b33d3d; }
+.nexa-registration__optional { margin-left: .25rem; color: #8a9791; font-size: .64rem; font-weight: 600; }
+.nexa-registration__field input,
+.nexa-registration__field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 51px;
+  padding: .7rem .82rem;
+  border: 1px solid #d1dfd9;
+  border-radius: 11px;
+  outline: 0;
+  color: #213d34;
+  background: #fff;
+  font: inherit;
+  font-size: .88rem;
+  font-weight: 500;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.nexa-registration__field input:focus,
+.nexa-registration__field select:focus { border-color: #16856d; box-shadow: 0 0 0 3px rgba(22,133,109,.11); }
+.nexa-registration__field input::placeholder { color: #9aa9a2; }
+.nexa-registration__field--full { grid-column: 1 / -1; }
+
+.nexa-registration__consents { display: grid; gap: .6rem; padding: .1rem .15rem; }
+.nexa-registration__checkbox { display: grid; grid-template-columns: 18px minmax(0,1fr); align-items: start; gap: .55rem; color: #64766f; font-size: .72rem; font-weight: 500; line-height: 1.5; }
+.nexa-registration__checkbox input { width: 17px; height: 17px; margin: .1rem 0 0; accent-color: #0f806b; }
+.nexa-registration__checkbox a { color: #0f7560; font-weight: 750; }
+.nexa-registration__submit,
+.nexa-registration__google { display: flex; width: 100%; min-height: 53px; align-items: center; justify-content: center; gap: .6rem; padding: .78rem 1.1rem; border: 1px solid #123b33; border-radius: 999px; color: #fff; background: #123b33; font: inherit; font-size: .88rem; font-weight: 800; text-align: center; text-decoration: none; cursor: pointer; transition: transform .15s ease, background .15s ease, box-shadow .15s ease; }
+.nexa-registration__submit:hover:not(:disabled) { transform: translateY(-1px); background: #0b2f29; box-shadow: 0 7px 18px rgba(15,58,49,.15); }
+.nexa-registration__submit:disabled,
+.nexa-registration__google:disabled { opacity: .62; cursor: wait; }
+.nexa-registration__social { display: grid; gap: .55rem; }
+.nexa-registration__divider { display: flex; align-items: center; gap: .8rem; color: #899791; font-size: .72rem; }
+.nexa-registration__divider::before,
+.nexa-registration__divider::after { height: 1px; flex: 1; content: ""; background: #e9eeeb; }
+.nexa-registration__google { border-color: #dbe5e1; color: #263f37; background: #fff; }
+.nexa-registration__google:hover:not(:disabled) { border-color: #9ac8b8; background: #f8fcfa; }
+.nexa-registration__google i { color: #4285f4; }
+.nexa-registration__switch { margin: .05rem 0 0; color: #75847d; font-size: .76rem; text-align: center; }
+.nexa-registration__switch a { color: #0e7863; font-weight: 800; text-decoration: none; }
+.nexa-registration__switch a:hover { text-decoration: underline; }
+.nexa-registration__step-actions .nexa-registration__submit { width: auto; min-width: 150px; }
+.nexa-registration__success { display: grid; justify-items: center; gap: .45rem; padding: 1.4rem; border: 1px solid #dcebe5; border-radius: 18px; background: #fff; box-shadow: 0 15px 45px rgba(20,60,48,.08); text-align: center; }
+.nexa-registration__success h2 { margin: 0; color: #183d36; font-size: 1.45rem; }
+.nexa-registration__success p { margin: .2rem 0; color: #647770; font-size: .84rem; line-height: 1.5; }
+.nexa-registration__success .nexa-registration__eyebrow { color: #0f806b; }
+.nexa-registration__success .nexa-registration__submit { margin-top: .5rem; }
+.nexa-registration__footer { margin-top: 1rem; color: #96a29d; font-size: .64rem; text-align: center; }
+
+.nexa-registration__dialog { width: min(760px, calc(100vw - 2rem)); max-width: 760px; max-height: min(92svh, 900px); padding: 0; overflow: auto; border: 0; border-radius: 20px; color: #17362f; background: transparent; box-shadow: 0 24px 90px rgba(9, 34, 28, .25); }
+.nexa-registration__dialog::backdrop { background: rgba(12, 35, 30, .58); backdrop-filter: blur(4px); }
+.nexa-registration__dialog-card { padding: clamp(1rem, 3vw, 1.65rem); border: 1px solid rgba(218, 232, 225, .95); border-radius: inherit; background: #fff; }
+.nexa-registration__dialog-header { display: flex; align-items: flex-start; gap: .85rem; margin-bottom: 1.15rem; }
+.nexa-registration__dialog-header h2 { margin: 0; color: #173d36; font-size: clamp(1.12rem, 3vw, 1.4rem); line-height: 1.25; }
+.nexa-registration__dialog-header p:last-child { margin: .3rem 0 0; color: #70817a; font-size: .82rem; line-height: 1.45; }
+.nexa-registration__dialog-icon { display: grid; width: 42px; height: 42px; flex: 0 0 42px; place-items: center; border-radius: 13px; color: #0f6957; background: #e7f4ee; }
+.nexa-registration__dialog .nexa-registration__form { gap: .75rem; }
+.nexa-registration__dialog .nexa-registration__switch { display: none; }
+
+.nexa-registration__visual { position: sticky; top: 0; min-width: 0; min-height: 100vh; min-height: 100svh; height: 100vh; height: 100svh; overflow: hidden; isolation: isolate; color: #fff; background: #c4dfd5; }
+.nexa-registration__visual > img { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 55% center; }
+
+@media (max-width: 1000px) {
+  .nexa-registration { grid-template-columns: minmax(0, 1fr); }
+  .nexa-registration__panel { min-height: 100vh; min-height: 100svh; padding-inline: clamp(1.2rem, 6vw, 4rem); }
+  .nexa-registration__content { width: min(100%, 720px); }
+  .nexa-registration__visual { display: none; }
+}
+
+@media (max-width: 720px) {
+  .nexa-registration__content { padding-block: 1.5rem; }
+  .nexa-registration__grid--three { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+
+@media (max-width: 540px) {
+  .nexa-registration__panel { padding: 1rem 1rem 1.1rem; }
+  .nexa-registration__content { padding-block: 1.25rem; }
+  .nexa-registration__step { padding: 1rem .9rem; border-radius: 16px; }
+  .nexa-registration__grid,
+  .nexa-registration__grid--three { grid-template-columns: minmax(0,1fr); gap: .65rem; }
+  .nexa-registration__field--full { grid-column: auto; }
+  .nexa-registration__field input,
+  .nexa-registration__field select { min-height: 49px; }
+  .nexa-registration__step-actions:not(.nexa-registration__step-actions--end) > * { flex: 1 1 0; min-width: 0; }
+  .nexa-registration__step-actions .nexa-registration__submit { min-width: 0; }
+  .nexa-registration__progress li { gap: .3rem; font-size: .68rem; }
+  .nexa-registration__progress li > span { width: 25px; height: 25px; flex-basis: 25px; }
+}
+
+@media (max-width: 360px) {
+  .nexa-registration__brand-mark,
+  .nexa-registration__home { width: 38px; height: 38px; }
+  .nexa-registration__home { flex-basis: 38px; }
+  .nexa-registration__brand-name { font-size: .88rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nexa-registration__home,
+  .nexa-registration__field input,
+  .nexa-registration__field select,
+  .nexa-registration__submit,
+  .nexa-registration__google { transition: none; }
+}
