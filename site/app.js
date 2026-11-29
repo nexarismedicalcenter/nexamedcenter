@@ -3,6 +3,24 @@ const toggle = header?.querySelector(".nexa-site-header__toggle");
 const nav = header?.querySelector("#nexa-navigation");
 
 if (header && toggle && nav) {
+  const currentUrl = new URL(window.location.href);
+  const normalizePath = (path) => {
+    const normalized = path.replace(/\/+$/, "") || "/";
+    return normalized.endsWith("/index.html")
+      ? normalized.slice(0, -"/index.html".length) || "/"
+      : normalized;
+  };
+  const careNavigationRoutes = new Set(["/", "/care.html", "/teleconsultation.html", "/rendez-vous.html"]);
+  const currentPath = normalizePath(currentUrl.pathname);
+  nav.querySelectorAll("a[href]").forEach((link) => {
+    link.removeAttribute("aria-current");
+    const targetUrl = new URL(link.href, currentUrl);
+    const targetPath = normalizePath(targetUrl.pathname);
+    const samePath = currentPath === targetPath || (careNavigationRoutes.has(currentPath) && careNavigationRoutes.has(targetPath));
+    const sameRouteQuery = [...targetUrl.searchParams].every(([key, value]) => currentUrl.searchParams.get(key) === value);
+    if (samePath && sameRouteQuery) link.setAttribute("aria-current", "page");
+  });
+
   let closeButton = nav.querySelector(".nexa-site-header__menu-close");
   if (!closeButton) {
     closeButton = document.createElement("button");
@@ -45,6 +63,60 @@ if (header && toggle && nav) {
   window.matchMedia("(min-width: 1101px)").addEventListener("change", (event) => {
     if (event.matches) setMenuOpen(false);
   });
+}
+
+const headerAccountLink = header?.querySelector(".nexa-site-header__cta, .nexa-site-header__avatar");
+if (headerAccountLink) {
+  const accountActions = document.createElement("div");
+  accountActions.className = "nexa-site-header__auth-actions";
+  accountActions.setAttribute("role", "group");
+  accountActions.setAttribute("aria-label", "Accès au compte");
+
+  const signInLink = document.createElement("a");
+  signInLink.className = "nexa-site-header__auth-link nexa-site-header__auth-link--signin";
+  signInLink.href = "./connexion.html";
+  signInLink.textContent = "Se connecter";
+
+  const signUpLink = document.createElement("a");
+  signUpLink.className = "nexa-site-header__auth-link nexa-site-header__auth-link--signup";
+  signUpLink.href = "./inscription.html";
+  signUpLink.textContent = "S’inscrire";
+
+  accountActions.append(signInLink, signUpLink);
+  headerAccountLink.before(accountActions);
+  headerAccountLink.hidden = true;
+
+  const headerInner = headerAccountLink.parentElement;
+  const headerNav = header?.querySelector("#nexa-navigation");
+  const headerToggle = header?.querySelector(".nexa-site-header__toggle");
+  const mobileHeader = window.matchMedia("(max-width: 1100px)");
+  const placeAccountActions = () => {
+    if (mobileHeader.matches && headerNav) {
+      headerToggle?.before(accountActions);
+      headerToggle?.before(headerAccountLink);
+      return;
+    }
+    if (headerAccountLink.parentElement !== headerInner) headerInner.append(headerAccountLink);
+    headerAccountLink.before(accountActions);
+  };
+  placeAccountActions();
+  mobileHeader.addEventListener("change", placeAccountActions);
+  [signInLink, signUpLink].forEach((link) => link.addEventListener("click", () => {
+    if (header.classList.contains("is-menu-open")) headerToggle?.click();
+  }));
+
+  import("./firebase-client.js")
+    .then(({ auth, firebaseAuthActions }) => {
+      firebaseAuthActions.onAuthStateChanged(auth, (user) => {
+        const signedIn = Boolean(user && !user.isAnonymous);
+        accountActions.hidden = signedIn;
+        headerAccountLink.hidden = !signedIn;
+      });
+    })
+    .catch(() => {
+      accountActions.hidden = false;
+      headerAccountLink.hidden = true;
+    });
 }
 
 function animateHomeSections() {

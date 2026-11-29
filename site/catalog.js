@@ -42,6 +42,9 @@ const status = document.querySelector("#catalog-status");
 const results = document.querySelector("#catalog-results");
 const pharmacyProductSection = document.querySelector("#pharmacy-product-section");
 const pharmacyProductResults = document.querySelector("#pharmacy-product-results");
+const pharmacyRecentResults = document.querySelector("#pharmacy-recent-results");
+const pharmacySearchSlot = document.querySelector("#pharmacy-search-slot");
+const pharmacyStatusSlot = document.querySelector("#pharmacy-status-slot");
 const pharmacyCartPanel = document.querySelector("#pharmacy-cart-panel");
 const pharmacyCartCount = document.querySelector("#pharmacy-cart-count");
 const pharmacyCartItems = document.querySelector("#pharmacy-cart-items");
@@ -117,6 +120,20 @@ let nursingProvidersHasMore = false;
 let nursingProvidersLoading = false;
 let nursingProvidersShown = 0;
 let availablePharmacyProducts = [];
+
+if (type === "pharmacies") {
+  document.documentElement.classList.add("nexa-pharma-route");
+  if (form && pharmacySearchSlot) pharmacySearchSlot.append(form);
+  if (status && pharmacyStatusSlot) pharmacyStatusSlot.append(status);
+  if (queryInput) queryInput.placeholder = "Nom du médicament ou principe actif";
+  const titleMeta = document.querySelector("meta[property='og:title']");
+  const descriptionMeta = document.querySelector("meta[name='description']");
+  const socialDescriptionMeta = document.querySelector("meta[property='og:description']");
+  document.title = "Nexa - Pharma | NEXARIS MEDICAL CENTER";
+  if (titleMeta) titleMeta.content = document.title;
+  if (descriptionMeta) descriptionMeta.content = "Découvrez les produits publiés par les pharmacies partenaires NEXA et vérifiez leur disponibilité avant de commander.";
+  if (socialDescriptionMeta) socialDescriptionMeta.content = descriptionMeta?.content || "";
+}
 let pharmacyDeliveryEnabled = false;
 let activeOrderRequestId = "";
 let activePharmacyRequestId = "";
@@ -1101,41 +1118,132 @@ function matchesPharmacyProduct(product, search = activeSearch) {
 }
 
 function renderPharmacyProduct(product) {
-  const card = element("article", "nexa-catalog-offer");
-  const head = element("div", "nexa-catalog-offer__head");
-  const mark = element("span", "nexa-catalog-card__mark");
+  const card = element("article", "health-card health-medicine-card");
+  card.dataset.pharmacyReveal = "true";
+  const visual = element("div", "health-medicine-card-visual");
+  const mark = element("span", "health-medicine-icon");
   const icon = element("i", "fas fa-prescription-bottle-medical");
   icon.setAttribute("aria-hidden", "true");
   mark.append(icon);
-  const identity = element("div");
-  identity.append(element("h3", "", product.name || "Produit pharmaceutique"));
-  identity.append(element("p", "nexa-catalog-offer__provider", product.pharmacyName || "Pharmacie NEXA"));
-  head.append(mark, identity);
-  card.append(head);
-  card.append(element("p", "nexa-catalog-offer__description", [product.dci, product.dosage, product.route, product.pharmaceuticalForm].filter(Boolean).join(" · ") || "Détails à confirmer par la pharmacie."));
+  visual.append(mark);
+  const inStock = Number(product.stock) > 0;
+  const badge = element("span", `health-medicine-stock-badge ${inStock ? "is-in-stock" : "is-out-of-stock"}`, inStock ? "En stock" : "Indisponible");
+  visual.append(badge);
+  card.append(visual);
+
+  const content = element("div", "health-medicine-card-content");
+  const head = element("div", "health-medicine-card-head");
+  head.append(element("h3", "", product.name || "Produit pharmaceutique"));
+  head.append(element("span", `health-medicine-stock-label ${product.prescriptionRequired ? "warn" : inStock ? "is-in-stock" : "is-out-of-stock"}`, product.prescriptionRequired ? "Ordonnance requise" : inStock ? "Disponible" : "Indisponible"));
+  content.append(head);
+  const summary = element("div", "health-medicine-summary");
+  summary.append(element("span", "", [product.dci, product.dosage, product.route].filter(Boolean).join(" · ") || "Information produit à confirmer"));
+  summary.append(element("i", "", ""));
+  summary.append(element("span", "", product.pharmaceuticalForm || "Forme non renseignée"));
+  content.append(summary);
+  content.append(element("p", "nexa-catalog-offer__provider", product.pharmacyName || "Pharmacie partenaire NEXA"));
   const address = [product.commune, product.department].filter(Boolean).join(", ");
-  if (address) card.append(element("p", "nexa-catalog-offer__provider", address));
-  if (product.description) card.append(element("p", "nexa-catalog-offer__description", product.description));
-  if (product.manufacturer) card.append(element("p", "nexa-catalog-offer__provider", "Fabricant : " + product.manufacturer));
-  if (product.prescriptionRequired) card.append(element("p", "nexa-catalog-offer__provider", "Ordonnance NEXA validée obligatoire"));
+  if (address) content.append(element("p", "nexa-catalog-offer__provider", address));
+  const details = element("div", "health-medicine-details");
+  if (product.description) details.append(element("p", "nexa-catalog-offer__description", product.description));
+  if (product.manufacturer) details.append(element("p", "nexa-catalog-offer__provider", "Fabricant : " + product.manufacturer));
+  if (product.prescriptionRequired) details.append(element("p", "nexa-catalog-offer__provider", "Une ordonnance NEXA validée est obligatoire."));
   if (pharmacyDeliveryEnabled && ["delivery", "both"].includes(product.deliveryMode) && !product.coldChainRequired && Array.isArray(product.deliveryZones) && product.deliveryZones.length) {
-    card.append(element("p", "nexa-catalog-offer__provider", `Livraison disponible dans ${product.deliveryZones.length} zone${product.deliveryZones.length === 1 ? "" : "s"}`));
+    details.append(element("p", "nexa-catalog-offer__provider", `Livraison disponible dans ${product.deliveryZones.length} zone${product.deliveryZones.length === 1 ? "" : "s"}`));
   }
-  const footer = element("div", "nexa-catalog-offer__footer");
-  footer.append(element("strong", "nexa-catalog-offer__price", `${formatMoney(product.price)} · stock ${product.stock}`));
+  const footer = element("div", "health-medicine-footer");
+  footer.append(element("strong", "price", formatMoney(product.price)));
   const cartItem = pharmacyCart.find((item) => item.id === product.id);
-  const action = element("button", "nexa-catalog-card__action nexa-catalog-card__action--button", cartItem ? `Dans le panier (${cartItem.quantity})` : "Ajouter au panier");
+  const actions = element("div", "health-card-actions");
+  const detailsButton = element("button", "health-btn secondary", "Détails");
+  detailsButton.type = "button";
+  detailsButton.setAttribute("aria-expanded", "false");
+  detailsButton.addEventListener("click", () => {
+    const showing = details.classList.toggle("is-open");
+    detailsButton.setAttribute("aria-expanded", String(showing));
+    detailsButton.textContent = showing ? "Fermer" : "Détails";
+  });
+  const action = element("button", "health-btn primary", cartItem ? `Dans le panier (${cartItem.quantity})` : "Ajouter au panier");
   action.type = "button";
   action.disabled = product.stock < 1 || (cartItem && cartItem.quantity >= Math.min(20, product.stock));
   action.addEventListener("click", () => addPharmacyProduct(product));
-  footer.append(action);
-  card.append(footer);
+  actions.append(detailsButton, action);
+  footer.append(actions);
+  content.append(details, footer);
+  card.append(content);
   return card;
+}
+
+function renderPharmacyEmptyState(container, message) {
+  if (!container) return;
+  const placeholders = element("div", "sc-pharmacy-empty-grid");
+  placeholders.setAttribute("aria-hidden", "true");
+  for (let index = 0; index < 4; index += 1) {
+    const card = element("article", "sc-pharmacy-empty-card");
+    card.append(element("div", "sc-pharmacy-empty-card__visual"));
+    const meta = element("div", "sc-pharmacy-empty-card__meta");
+    meta.append(element("span"), element("span"), element("span"));
+    card.append(meta);
+    placeholders.append(card);
+  }
+  const emptyMessage = element("p", "sc-pharmacy-empty-message", message);
+  emptyMessage.setAttribute("role", "status");
+  container.replaceChildren(placeholders, emptyMessage);
 }
 
 function loadPharmacyProductsOnly() {
   if (!pharmacyProductResults) return;
-  pharmacyProductResults.replaceChildren(...availablePharmacyProducts.filter((product) => matchesPharmacyProduct(product)).map(renderPharmacyProduct));
+  const products = availablePharmacyProducts.filter((product) => matchesPharmacyProduct(product));
+  if (products.length) {
+    pharmacyProductResults.classList.remove("health-empty");
+    pharmacyProductResults.replaceChildren(...products.slice(0, 4).map(renderPharmacyProduct));
+  } else {
+    pharmacyProductResults.classList.add("health-empty");
+    renderPharmacyEmptyState(pharmacyProductResults, "Aucun produit publié ne correspond à votre recherche.");
+  }
+  if (pharmacyRecentResults) {
+    const recent = products.slice(4, 8);
+    if (recent.length) {
+      pharmacyRecentResults.classList.remove("health-empty");
+      pharmacyRecentResults.replaceChildren(...recent.map(renderPharmacyProduct));
+    } else {
+      pharmacyRecentResults.classList.add("health-empty");
+      renderPharmacyEmptyState(pharmacyRecentResults, products.length ? "Découvrez d’autres produits avec la recherche ci-dessus." : "Aucun produit supplémentaire n’est publié pour le moment.");
+    }
+  }
+}
+
+function bindPharmacyStorefront() {
+  if (type !== "pharmacies") return;
+  const observer = "IntersectionObserver" in window
+    ? new IntersectionObserver((entries) => entries.forEach((entry) => {
+      if (!entry.isIntersecting) return;
+      entry.target.classList.add("is-visible");
+      observer.unobserve(entry.target);
+    }), { threshold: 0.12 })
+    : null;
+  document.querySelectorAll(".sc-pharmacy-page [data-pharmacy-reveal]").forEach((item) => {
+    if (observer) observer.observe(item);
+    else item.classList.add("is-visible");
+  });
+
+  document.querySelectorAll("[data-category-search]").forEach((button) => button.addEventListener("click", () => {
+    queryInput.value = button.dataset.categorySearch || "";
+    departmentInput.value = "";
+    form.requestSubmit();
+  }));
+
+  const slides = [...document.querySelectorAll("[data-pharmacy-slide-panel]")];
+  const controls = [...document.querySelectorAll("[data-pharmacy-slide]")];
+  controls.forEach((button) => button.addEventListener("click", () => {
+    const selected = Number(button.dataset.pharmacySlide);
+    slides.forEach((slide, index) => { slide.hidden = index !== selected; });
+    controls.forEach((control, index) => {
+      const active = index === selected;
+      control.classList.toggle("is-active", active);
+      control.setAttribute("aria-pressed", String(active));
+    });
+  }));
 }
 
 function readFilters() {
@@ -1347,6 +1455,7 @@ async function loadCatalog(search = parameters) {
     results.replaceChildren();
     diagnosticOfferResults.replaceChildren();
     pharmacyProductResults.replaceChildren();
+    pharmacyRecentResults?.replaceChildren();
     availableDiagnosticOffers = [];
     availablePharmacyProducts = [];
     diagnosticOffersCursor = "";
@@ -1355,6 +1464,12 @@ async function loadCatalog(search = parameters) {
     nursingProvidersCursor = "";
     nursingProvidersHasMore = false;
     nursingProviderMore.hidden = true;
+    if (isPharmacyCatalog) {
+      pharmacyProductResults.classList.add("health-empty");
+      pharmacyRecentResults?.classList.add("health-empty");
+      renderPharmacyEmptyState(pharmacyProductResults, "Le catalogue des produits est temporairement indisponible.");
+      renderPharmacyEmptyState(pharmacyRecentResults, "Les nouveautés sont temporairement indisponibles.");
+    }
   }
 }
 
@@ -1362,6 +1477,8 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   loadCatalog(readFilters());
 });
+
+bindPharmacyStorefront();
 
 homeVisitOnly.addEventListener("change", () => loadCatalog(readFilters()));
 diagnosticOfferMore.addEventListener("click", () => { void loadMoreDiagnosticOffers(); });
