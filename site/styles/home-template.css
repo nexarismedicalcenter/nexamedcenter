@@ -27,14 +27,14 @@
 .nexa-home-redesign .nexa-home-eyebrow { display: none; }
 .nexa-home-redesign .nexa-home-hero h1 { max-width: 620px; margin: 0 0 1rem; color: #fff; font-size: clamp(2rem, 2.25vw, 2.25rem); font-weight: 700; letter-spacing: -.035em; line-height: 1.15; }
 .nexa-home-redesign .nexa-home-hero__copy > p { display: none; }
-.nexa-home-redesign .nexa-home-hero__search { width: min(100%, 770px); min-height: 60px; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.72fr) 132px; align-items: stretch; overflow: hidden; margin-top: 1.75rem; border: 4px solid #fff; border-radius: 999px; background: #fff; box-shadow: 0 6px 24px rgba(4,42,79,.12); }
-.nexa-home-redesign .nexa-home-hero__search-choice { min-width: 0; display: flex; align-items: center; gap: .7rem; padding: 0 1rem; color: #354e65; border-right: 1px solid #e0e8ef; background: #fff; font-size: .92rem; text-decoration: none; }
-.nexa-home-redesign .nexa-home-hero__search-choice:first-child { border-radius: 999px 0 0 999px; }
-.nexa-home-redesign .nexa-home-hero__search-choice:hover { color: var(--home-blue); background: #f5faff; }
-.nexa-home-redesign .nexa-home-hero__search-choice i { flex: 0 0 auto; }
-.nexa-home-redesign .nexa-home-hero__search-choice span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nexa-home-redesign .nexa-home-hero__search-submit { display: flex; align-items: center; justify-content: center; gap: .55rem; color: #fff; background: #062c50; font-size: .9rem; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.nexa-home-redesign .nexa-home-hero__search { width: min(100%, 770px); min-height: 60px; box-sizing: border-box; display: flex; align-items: center; gap: .9rem; overflow: hidden; margin-top: 1.75rem; padding: 0 5px 0 1.1rem; border: 4px solid #fff; border-radius: 999px; background: #fff; box-shadow: 0 6px 24px rgba(4,42,79,.12); }
+.nexa-home-redesign .nexa-home-hero__search-icon { flex: 0 0 auto; color: var(--home-blue); }
+.nexa-home-redesign .nexa-home-hero__search input[type="search"] { flex: 1 1 auto; width: 100%; min-width: 0; height: 48px; padding: 0; color: #18344e; border: 0; outline: 0; background: transparent; font: inherit; font-size: .95rem; }
+.nexa-home-redesign .nexa-home-hero__search input[type="search"]::placeholder { color: #536b81; opacity: 1; }
+.nexa-home-redesign .nexa-home-hero__search:focus-within { box-shadow: 0 0 0 4px rgba(255,255,255,.28), 0 6px 24px rgba(4,42,79,.12); }
+.nexa-home-redesign .nexa-home-hero__search-submit { width: 52px; min-width: 52px; height: 52px; display: grid; place-items: center; color: #fff; border: 0; border-radius: 999px; background: #062c50; font-size: 1rem; cursor: pointer; transition: background .18s ease; }
 .nexa-home-redesign .nexa-home-hero__search-submit:hover { background: #034278; }
+.nexa-home-redesign .nexa-home-hero__search-submit:focus-visible { outline: 3px solid #7bc4ff; outline-offset: -5px; }
 .nexa-home-redesign .nexa-home-hero__visual { position: absolute; z-index: 0; top: 0; right: calc(50% - 50vw); bottom: 0; width: min(31vw, 600px); min-width: 0; padding: 0; }
 .nexa-home-redesign .nexa-home-hero__image-frame { position: relative; width: 100%; height: 100%; overflow: hidden; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .nexa-home-redesign .nexa-home-hero__image-frame img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center; }
@@ -131,10 +131,7 @@
 @media (max-width: 1000px) {
   .nexa-home-redesign .nexa-home-hero__inner { min-height: 430px; padding-top: 106px; }
   .nexa-home-redesign .nexa-home-hero__copy { width: 64%; }
-  .nexa-home-redesign .nexa-home-hero__search { grid-template-columns: minmax(0,1fr) 112px; grid-template-rows: repeat(2, 52px); border-radius: 18px; }
-  .nexa-home-redesign .nexa-home-hero__search-choice:first-child { grid-column: 1; grid-row: 1; border-radius: 12px 0 0 0; border-bottom: 1px solid #e0e8ef; }
-  .nexa-home-redesign .nexa-home-hero__search-choice:nth-child(2) { display: flex; grid-column: 1; grid-row: 2; border-radius: 0 0 0 12px; border-right: 1px solid #e0e8ef; }
-  .nexa-home-redesign .nexa-home-hero__search-submit { grid-column: 2; grid-row: 1 / span 2; }
+  .nexa-home-redesign .nexa-home-hero__search { border-radius: 18px; }
   .nexa-home-redesign .nexa-home-stats { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .nexa-home-redesign .nexa-home-stats h2 { grid-column: 1 / -1; text-align: center; }
   .nexa-home-redesign .nexa-home-benefits { grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); gap: 2rem; padding: 1.5rem 2rem; }
@@ -152,11 +149,11 @@
   .nexa-home-redesign .nexa-home-hero__inner { min-height: 0; padding-block: 3.8rem 5.4rem; }
   .nexa-home-redesign .nexa-home-hero__copy { width: 100%; }
   .nexa-home-redesign .nexa-home-hero h1 { max-width: 500px; margin-bottom: .75rem; font-size: clamp(2rem,8vw,2.6rem); }
-  .nexa-home-redesign .nexa-home-hero__visual { display: none; }
-  .nexa-home-redesign .nexa-home-hero__search { width: 100%; min-height: 54px; grid-template-columns: minmax(0,1fr) 54px; margin-top: 1.15rem; border-width: 3px; border-radius: 16px; }
-  .nexa-home-redesign .nexa-home-hero__search-choice { padding-inline: .8rem; font-size: .83rem; }
-  .nexa-home-redesign .nexa-home-hero__search-submit span { display: none; }
-  .nexa-home-redesign .nexa-home-hero__image-frame { display: none; }
+  .nexa-home-redesign .nexa-home-hero__visual { position: relative; inset: auto; width: 100%; height: auto; min-height: 0; margin: 1.35rem auto -2.4rem; padding: 0; }
+  .nexa-home-redesign .nexa-home-hero__search { width: 100%; min-height: 54px; margin-top: 1.15rem; border-width: 3px; border-radius: 16px; }
+  .nexa-home-redesign .nexa-home-hero__search-submit { width: 44px; min-width: 44px; height: 44px; border-radius: 12px; }
+  .nexa-home-redesign .nexa-home-hero__image-frame { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 16px; }
+  .nexa-home-redesign .nexa-home-hero__image-frame img { object-position: center 38%; }
   .nexa-home-redesign .nexa-home-promo-wrap { width: min(calc(100% - 32px), 540px); margin-top: -55px; }
   .nexa-home-redesign .nexa-home-promo { width: min(390px,100%); min-height: 140px; grid-template-columns: minmax(0,1fr) 112px; }
   .nexa-home-redesign .nexa-home-promo__copy { padding: .9rem .35rem .9rem 1rem; }
@@ -193,10 +190,11 @@
   .nexa-home-redesign .nexa-home-wrap,
   .nexa-home-redesign .nexa-home-hero__inner,
   .nexa-home-redesign .nexa-home-promo-wrap { width: calc(100% - 28px); }
-  .nexa-home-redesign .nexa-home-hero__search { min-height: 52px; grid-template-columns: minmax(0,1fr) 50px; }
-  .nexa-home-redesign .nexa-home-hero__search-choice { gap: .55rem; padding-inline: .65rem; font-size: .78rem; }
-  .nexa-home-redesign .nexa-home-hero__visual { min-height: 0; }
-  .nexa-home-redesign .nexa-home-hero__image-frame { width: 100%; aspect-ratio: 1.4; }
+  .nexa-home-redesign .nexa-home-hero__search { min-height: 52px; gap: .6rem; padding-left: .85rem; }
+  .nexa-home-redesign .nexa-home-hero__search input[type="search"] { font-size: .85rem; }
+  .nexa-home-redesign .nexa-home-hero__search-submit { width: 40px; min-width: 40px; height: 40px; }
+  .nexa-home-redesign .nexa-home-hero__visual { margin-bottom: -1.8rem; }
+  .nexa-home-redesign .nexa-home-hero__image-frame { aspect-ratio: 1.35; }
   .nexa-home-redesign .nexa-home-promo { grid-template-columns: minmax(0,1fr) 96px; }
   .nexa-home-redesign .nexa-home-service { padding-inline: .2rem; }
   .nexa-home-redesign .nexa-home-pro__visual img { max-height: 200px; }
@@ -228,7 +226,6 @@
 
 /* Contenu desktop plus large, avec une gouttière régulière au lieu de grands côtés vides. */
 @media (min-width: 1024px) {
-  body:has(.nexa-home-redesign) #nexa-header-root .nexa-site-header__inner { width: min(1840px, calc(100% - 48px)); padding-inline: 0; }
   .nexa-home-redesign .nexa-home-wrap { width: min(1600px, calc(100% - 48px)); }
   .nexa-home-redesign .nexa-home-hero__inner { width: min(1600px, calc(100% - 48px)); }
   .nexa-home-redesign .nexa-home-hero__copy { width: min(900px, 72%); }

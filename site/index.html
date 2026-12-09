@@ -31,7 +31,7 @@
 
   <link rel="stylesheet" href="./styles/nexa-health.css">
   <link rel="stylesheet" href="./styles/home-redesign.css">
-  <link rel="stylesheet" href="./styles/home-template.css?v=20261120-health-hero-crop-1">
+  <link rel="stylesheet" href="./styles/home-template.css?v=20261209-home-hero-mobile">
   <link rel="stylesheet" href="./styles/nexa-site.css">
   <link rel="stylesheet" href="./styles/home-sections.css?v=20261208-home-sections-1">
 </head>
@@ -66,14 +66,16 @@
             <span class="nexa-home-eyebrow"><i class="fas fa-heart-pulse" aria-hidden="true"></i> NEXARIS MEDICAL CENTER</span>
             <h1 id="nexa-home-title">Vivez en meilleure santé</h1>
             <p>Les soins essentiels, les professionnels et les services de santé réunis au même endroit. Trouvez simplement le service qu’il vous faut.</p>
-            <div class="nexa-home-hero__search" aria-label="Accès rapide aux soins">
-              <a class="nexa-home-hero__search-choice" href="./catalog.html?type=doctors"><i class="fas fa-search" aria-hidden="true"></i><span>Médecin, spécialité, consultation</span></a>
-              <a class="nexa-home-hero__search-choice" href="./catalog.html?type=pharmacies"><i class="fas fa-location-dot" aria-hidden="true"></i><span>Pharmacie et médicaments</span></a>
-              <a class="nexa-home-hero__search-submit" href="./catalog.html?type=doctors" aria-label="Rechercher un médecin et des services de santé"><span>Rechercher</span><i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-            </div>
+            <form class="nexa-home-hero__search" id="nexa-home-search" role="search" action="./catalog.html" method="get">
+              <label class="sr-only" for="nexa-home-search-query">Rechercher un médecin, un service de santé ou un médicament</label>
+              <i class="fas fa-magnifying-glass nexa-home-hero__search-icon" aria-hidden="true"></i>
+              <input id="nexa-home-search-query" name="q" type="search" maxlength="100" autocomplete="off" placeholder="Médecin, spécialité, consultation…">
+              <input id="nexa-home-search-type" name="type" type="hidden" value="doctors">
+              <button class="nexa-home-hero__search-submit" type="submit" aria-label="Rechercher"><i class="fas fa-arrow-right" aria-hidden="true"></i></button>
+            </form>
           </div>
           <div class="nexa-home-hero__visual" data-home-reveal>
-            <div class="nexa-home-hero__image-frame"><img class="nexa-home-hero__doctor" src="./assets/health/heroes/template-home-hero.webp" alt="Consultation médicale entre une patiente et une médecin" fetchpriority="high"></div>
+            <div class="nexa-home-hero__image-frame"><img class="nexa-home-hero__doctor" src="./assets/health/heroes/template-home-hero-haitian.jpg" alt="Consultation entre une patiente haïtienne et une médecin haïtienne" fetchpriority="high"></div>
           </div>
         </div>
       </section>
@@ -141,7 +143,7 @@
           </div>
           <div class="nexa-home-poles__grid">
             <a class="nexa-home-pole nexa-home-pole--care" href="./care.html" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-heart-pulse" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - CARE</span><strong>Consultations et soins</strong><span class="nexa-home-pole__link">Découvrir Care <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
-            <a class="nexa-home-pole nexa-home-pole--lab" href="./catalog.html?type=laboratories" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-flask-vial" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - LAB</span><strong>Analyses de laboratoire</strong><span class="nexa-home-pole__link">Découvrir Lab <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
+            <a class="nexa-home-pole nexa-home-pole--lab" href="./catalog.html?type=laboratories" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-flask" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - LAB</span><strong>Analyses de laboratoire</strong><span class="nexa-home-pole__link">Découvrir Lab <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
             <a class="nexa-home-pole nexa-home-pole--imaging" href="./catalog.html?type=imaging-centers" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-x-ray" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - IMAGING</span><strong>Centres d’imagerie</strong><span class="nexa-home-pole__link">Découvrir Imaging <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
             <a class="nexa-home-pole nexa-home-pole--pharma" href="./catalog.html?type=pharmacies" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-capsules" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - PHARMA</span><strong>Pharmacies et médicaments</strong><span class="nexa-home-pole__link">Découvrir Pharma <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
           </div>
@@ -244,6 +246,7 @@
       </div>
     </div>
   </footer>
+  <script defer src="./home-search.js"></script>
   <script type="module" src="./home-sections.js"></script>
   <script type="module" src="./app.js"></script>
 </body>

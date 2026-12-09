@@ -1,11 +1,15 @@
 .nexa-catalog { min-height: calc(100vh - var(--nexa-header-height, 70px)); background: #f6faf8; }
 .nexa-catalog__wrap { width: min(1160px, calc(100% - 40px)); margin-inline: auto; }
 .nexa-catalog__intro { padding: clamp(2rem,6vw,4rem) 0 3rem; color: #fff; background: #1278cc; }
+.nexa-catalog__intro-inner { display: grid; grid-template-columns: minmax(0,1fr) minmax(260px,.78fr); align-items: center; gap: clamp(1.5rem,4vw,3.5rem); }
+.nexa-catalog__intro-copy { min-width: 0; }
+.nexa-catalog__hero-visual { min-width: 0; height: clamp(210px,25vw,330px); overflow: hidden; border: 1px solid rgba(255,255,255,.34); border-radius: 20px; background: rgba(255,255,255,.12); box-shadow: 0 16px 38px rgba(4,42,79,.2); }
+.nexa-catalog__hero-visual img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center 38%; }
 .nexa-catalog__back { display: inline-flex; align-items: center; gap: .5rem; color: #fff; font-size: .82rem; font-weight: 700; text-decoration: none; }
 .nexa-catalog__back:hover { text-decoration: underline; }
 .nexa-catalog__eyebrow { margin: 1.6rem 0 .5rem; font-size: .72rem; font-weight: 800; letter-spacing: .14em; }
 .nexa-catalog__intro h1 { margin: 0; font-size: clamp(2rem,5vw,3.5rem); line-height: 1.05; letter-spacing: -.04em; }
-.nexa-catalog__intro > .nexa-catalog__wrap > p:last-child { max-width: 650px; margin: .9rem 0 0; color: rgba(255,255,255,.88); font-size: 1rem; line-height: 1.6; }
+.nexa-catalog__intro-copy > p:last-child { max-width: 650px; margin: .9rem 0 0; color: rgba(255,255,255,.88); font-size: 1rem; line-height: 1.6; }
 .nexa-catalog__content { padding-block: 2rem 4rem; }
 .nexa-catalog__filters { padding: 1.25rem; border: 1px solid #dce8e3; border-radius: 14px; background: #fff; box-shadow: 0 10px 28px rgba(19,61,57,.06); }
 .nexa-catalog__filters > label:first-child { display: block; margin-bottom: .55rem; color: #1d3c39; font-size: .85rem; font-weight: 700; }
@@ -95,7 +99,7 @@
 .nexa-catalog-card__action:focus-visible { outline: 3px solid #51b89f; outline-offset: 3px; }
 @media (max-width: 900px) { .nexa-catalog__results,.nexa-catalog__offers { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 620px) {
-  .nexa-catalog__wrap { width: min(100% - 24px, 1160px); }
+  .nexa-catalog__wrap { width: min(1160px, calc(100% - 24px)); }
   .nexa-catalog__filter-row { grid-template-columns: 1fr; }
   .nexa-catalog__department { display: grid; }
   .nexa-catalog__results,.nexa-catalog__offers { grid-template-columns: 1fr; }
@@ -105,4 +109,10 @@
   .nexa-catalog-cart__footer .nexa-catalog-card__action { width: 100%; }
   .nexa-pharmacy-cart-item { align-items: flex-start; flex-direction: column; }
   .nexa-pharmacy-cart-item__controls { width: 100%; justify-content: flex-end; }
+}
+@media (max-width: 760px) {
+  .nexa-catalog__intro { padding: 1.8rem 0 1.4rem; }
+  .nexa-catalog__intro-inner { grid-template-columns: minmax(0,1fr); gap: 1.2rem; }
+  .nexa-catalog__hero-visual { height: auto; aspect-ratio: 16 / 9; border-radius: 14px; }
+  .nexa-catalog__eyebrow { margin-top: 1.1rem; }
 }

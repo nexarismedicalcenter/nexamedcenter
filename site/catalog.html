@@ -21,9 +21,9 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
   <link rel="stylesheet" href="./styles/nexa-health.css">
   <link rel="stylesheet" href="./styles/nexa-site.css">
-  <link rel="stylesheet" href="./styles/nexa-catalog.css">
+  <link rel="stylesheet" href="./styles/nexa-catalog.css?v=20261209-responsive-hero">
   <link rel="stylesheet" href="./styles/nexa-pharmacy-storefront.css?v=20261209-pharma-photos-v3">
-  <script>if (new URLSearchParams(location.search).get("type") === "pharmacies") document.documentElement.classList.add("nexa-pharma-route");</script>
+  <script>const catalogType=new URLSearchParams(location.search).get("type")||"doctors";document.documentElement.dataset.nexaCatalogType=catalogType;if(catalogType==="pharmacies")document.documentElement.classList.add("nexa-pharma-route");</script>
 </head>
 <body data-health-view="pharmacy">
   <header id="nexa-header-root" class="nexa-site-header">
@@ -124,7 +124,7 @@
 
     <div id="nexa-generic-catalog">
       <section class="nexa-catalog__intro" aria-labelledby="catalog-title">
-        <div class="nexa-catalog__wrap"><a class="nexa-catalog__back" href="./index.html"><i class="fas fa-arrow-left" aria-hidden="true"></i> Accueil NEXARIS</a><p class="nexa-catalog__eyebrow">NEXARIS MEDICAL CENTER</p><h1 id="catalog-title">Répertoire des services</h1><p id="catalog-description">Trouvez le service de santé dont vous avez besoin.</p></div>
+        <div class="nexa-catalog__wrap nexa-catalog__intro-inner"><div class="nexa-catalog__intro-copy"><a class="nexa-catalog__back" href="./index.html"><i class="fas fa-arrow-left" aria-hidden="true"></i> Accueil NEXARIS</a><p class="nexa-catalog__eyebrow">NEXARIS MEDICAL CENTER</p><h1 id="catalog-title">Répertoire des services</h1><p id="catalog-description">Trouvez le service de santé dont vous avez besoin.</p></div><div class="nexa-catalog__hero-visual"><img id="catalog-hero-image" src="./assets/health/heroes/template-home-hero.webp" alt="Professionnelle de santé en consultation" fetchpriority="high"></div></div>
       </section>
       <section class="nexa-catalog__content nexa-catalog__wrap" aria-label="Recherche dans le répertoire">
         <form id="catalog-search" class="nexa-catalog__filters">
@@ -270,6 +270,6 @@
     </div>
   </footer>
   <script type="module" src="./app.js"></script>
-  <script type="module" src="./catalog.js"></script>
+  <script type="module" src="./catalog.js?v=20261209-hero-images"></script>
 </body>
 </html>

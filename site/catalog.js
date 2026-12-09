@@ -23,6 +23,17 @@ const requestedPrescriptionOfferId = /^[A-Za-z0-9_-]{10,200}$/.test(parameters.g
 let prescriptionOfferLookupPending = Boolean(requestedPrescriptionId && requestedPrescriptionOfferId);
 const type = parameters.get("type") || "";
 const label = catalogLabels[type];
+const catalogHeroImage = document.querySelector("#catalog-hero-image");
+const catalogHeroImages = {
+  doctors: ["./assets/health/heroes/template-home-hero-haitian.jpg", "Consultation entre une patiente haïtienne et une médecin haïtienne"],
+  nurses: ["./assets/health/heroes/patient-space.webp", "Une infirmière accompagne une patiente"],
+  pharmacies: ["./assets/nexa/pharma/pharmacy-community-hero.webp", "Deux personnes consultent un produit dans une pharmacie"],
+  laboratories: ["./assets/nexa/heroes/lab-public-directory-v2.jpg", "Une technicienne de laboratoire vérifie un prélèvement sanguin"],
+  "imaging-centers": ["./assets/nexa/heroes/imaging-public-directory.jpg", "Une professionnelle accompagne une patiente pendant un examen d’imagerie"],
+};
+if (catalogHeroImage && catalogHeroImages[type]) {
+  [catalogHeroImage.src, catalogHeroImage.alt] = catalogHeroImages[type];
+}
 const title = document.querySelector("#catalog-title");
 const description = document.querySelector("#catalog-description");
 const catalogSeoDescriptions = {
