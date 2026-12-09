@@ -5,7 +5,7 @@ body { margin: 0; }
 .nexa-site-header { position: sticky; top: 0; z-index: 1000; width: 100%; height: var(--nexa-header-height); box-sizing: border-box; border-bottom: 1px solid #e3ebe8; background: #fff; color: var(--nexa-ink); box-shadow: 0 3px 14px rgba(16,40,45,.08); }
 .nexa-site-header__inner { width: min(calc(100% - 24px), 1760px); box-sizing: border-box; height: 100%; margin-inline: auto; display: flex; align-items: center; gap: 1.25rem; padding-inline: .75rem; border: 1px solid #e6eeeb; border-radius: 0 0 18px 18px; background: #fff; }
 .nexa-site-header__brand { display: inline-flex; align-items: center; gap: .72rem; flex: 0 0 auto; color: var(--nexa-ink); text-decoration: none; }
-.nexa-site-header__logo { display: grid; place-items: center; box-sizing: border-box; width: 42px; height: 42px; padding: 4px; border: 0; border-radius: 8px; color: #0b625f; background: #fff; font-size: 1.1rem; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.nexa-site-header__logo { display: block; box-sizing: border-box; width: 42px; height: 42px; flex: 0 0 42px; padding: 0; border: 0; border-radius: 0; background: transparent; object-fit: contain; }
 .nexa-site-header__identity { display: grid; gap: 1px; }
 .nexa-site-header__name { font-size: .98rem; font-weight: 800; line-height: 1.1; }
 .nexa-site-header__label { color: var(--nexa-muted); font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
@@ -34,7 +34,7 @@ body { margin: 0; }
 .nexa-footer { --footer-bg: #0b1220; --footer-bg-soft: #111c2e; --footer-text: #eaeded; --footer-muted: #9aa8bb; --footer-accent: #f5b63f; --footer-border: rgba(148,163,184,.2); box-sizing: border-box; width: 100%; padding: clamp(2.5rem,5vw,4.5rem) 1.5rem 1.25rem; border-top: 1px solid rgba(245,182,63,.28); color: var(--footer-text); background: linear-gradient(145deg,var(--footer-bg),var(--footer-bg-soft)); font-family: Roboto,Arial,sans-serif; }
 .nexa-footer__inner { display: grid; grid-template-columns: 1fr; gap: clamp(1.5rem,3vw,3rem); max-width: 1280px; margin: 0 auto; }
 .nexa-footer__brand, .nexa-footer__column { min-width: 0; }
-.nexa-footer__mark { display: grid; place-items: center; width: 50px; height: 50px; margin-bottom: 1rem; border-radius: .5rem; color: var(--footer-bg); background: var(--footer-accent); font-size: 1.8rem; font-weight: 700; }
+.nexa-footer__mark { display: block; box-sizing: border-box; width: 50px; height: 50px; margin-bottom: 1rem; padding: 5px; border-radius: 50%; background: #fff; object-fit: contain; }
 .nexa-footer__brand strong { display: block; margin-bottom: .5rem; color: var(--footer-accent); font-size: 1.15rem; letter-spacing: .02em; }
 .nexa-footer__brand p { max-width: 340px; margin: 0; color: rgba(245,241,232,.9); font-size: .9rem; line-height: 1.6; }
 .nexa-footer__heading { margin: 0 0 1rem; color: #f8c867; font-size: .72rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
@@ -54,7 +54,7 @@ body { margin: 0; }
   body.nexa-menu-lock { overflow: hidden; }
   .nexa-site-header__inner { width: calc(100% - 16px); gap: .5rem; }
   .nexa-site-header__brand { order: 0; }
-  .nexa-site-header__logo { width: 36px; height: 36px; }
+  .nexa-site-header__logo { width: 36px; height: 36px; flex-basis: 36px; }
   .nexa-site-header__name { font-size: .9rem; }
   .nexa-site-header__label { font-size: .62rem; }
   .nexa-site-header__toggle { display: inline-flex; order: 2; margin-left: .35rem; }
@@ -85,7 +85,7 @@ body { margin: 0; }
 }
 @media (max-width: 380px) {
   .nexa-site-header__inner { gap: .38rem; }
-  .nexa-site-header__logo { width: 32px; height: 32px; }
+  .nexa-site-header__logo { width: 32px; height: 32px; flex-basis: 32px; }
   .nexa-site-header__brand { gap: .38rem; }
   .nexa-site-header__name { font-size: .78rem; }
   .nexa-site-header__label { display: none; }

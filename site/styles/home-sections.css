@@ -190,7 +190,7 @@
 @media (max-width: 420px) {
   body:has(.nexa-home-redesign) .nexa-site-header__inner { width: 100%; gap: .25rem; padding-inline: .35rem; border-radius: 0; }
   body:has(.nexa-home-redesign) .nexa-site-header__brand { gap: .35rem; }
-  body:has(.nexa-home-redesign) .nexa-site-header__logo { width: 32px; height: 32px; }
+  body:has(.nexa-home-redesign) .nexa-site-header__logo { width: 32px; height: 32px; flex-basis: 32px; }
   body:has(.nexa-home-redesign) .nexa-site-header__name { font-size: .84rem; }
   body:has(.nexa-home-redesign) .nexa-site-header__label { font-size: .6rem; }
   body:has(.nexa-home-redesign) .nexa-site-header__auth-actions { gap: .1rem; margin-left: auto; }

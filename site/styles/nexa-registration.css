@@ -34,7 +34,7 @@ body.nexa-registration-page {
 .nexa-registration__brand { display: flex; align-items: center; }
 .nexa-registration__topbar { justify-content: space-between; gap: 1rem; }
 .nexa-registration__brand { gap: .72rem; color: #173d36; text-decoration: none; }
-.nexa-registration__brand-mark { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; color: #fff; background: #0f6957; box-shadow: 0 5px 14px rgba(15,105,87,.2); font-size: 1rem; }
+.nexa-registration__brand-mark { display: block; width: 42px; height: 42px; flex: 0 0 42px; border-radius: 0; background: transparent; object-fit: contain; }
 .nexa-registration__brand-name { display: grid; gap: .18rem; font-size: .98rem; font-weight: 900; letter-spacing: .065em; line-height: 1; }
 .nexa-registration__brand-name small { color: #658078; font-size: .57rem; font-weight: 800; letter-spacing: .14em; }
 .nexa-registration__home { display: grid; width: 42px; height: 42px; flex: 0 0 42px; place-items: center; border: 1px solid #dbe5e1; border-radius: 50%; background: #f8fbf9; transition: background .18s ease, border-color .18s ease, transform .18s ease; }
@@ -178,6 +178,7 @@ body.nexa-registration-page {
   .nexa-registration__brand-mark,
   .nexa-registration__home { width: 38px; height: 38px; }
   .nexa-registration__home { flex-basis: 38px; }
+  .nexa-registration__brand-mark { flex-basis: 38px; }
   .nexa-registration__brand-name { font-size: .88rem; }
 }
 

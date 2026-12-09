@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#0f493f">
-  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/nexa/nexaris-logo-mark.webp" type="image/webp">
   <title>Page introuvable | NEXARIS MEDICAL CENTER</title>
   <style>
     :root {
@@ -46,15 +46,13 @@
       text-transform: uppercase;
     }
     .brand-mark {
-      display: grid;
+      display: block;
       width: 34px;
       height: 34px;
-      place-items: center;
-      border-radius: 11px;
-      background: #0f493f;
-      color: #fff;
-      font-size: 1.35rem;
-      line-height: 1;
+      flex: 0 0 34px;
+      border-radius: 0;
+      background: transparent;
+      object-fit: contain;
     }
     .code {
       margin: 38px 0 4px;
@@ -90,7 +88,7 @@
 <body>
   <main aria-labelledby="not-found-title">
     <a class="brand" href="./index.html" aria-label="NEXARIS MEDICAL CENTER, accueil">
-      <span class="brand-mark" aria-hidden="true">+</span>
+      <img class="brand-mark" src="assets/nexa/nexaris-logo-mark.webp" alt="" width="34" height="34">
       <span>NEXARIS MEDICAL CENTER</span>
     </a>
     <div class="code" aria-hidden="true">404</div>

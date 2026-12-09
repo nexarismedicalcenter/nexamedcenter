@@ -24,7 +24,7 @@ firebase.messaging().onBackgroundMessage((payload) => {
     : "/espace-patient.html";
   return self.registration.showNotification(title, {
     body,
-    icon: new URL("favicon.svg", self.registration.scope).toString(),
+    icon: new URL("assets/nexa/nexaris-logo-mark.webp", self.registration.scope).toString(),
     data: { url: path },
   });
 });
