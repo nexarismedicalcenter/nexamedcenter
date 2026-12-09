@@ -2129,11 +2129,62 @@ body[data-health-view="pharmacy"] .sc-pharmacy-disclaimer {
   }
 }
 
-/* Keep the pharmacist portrait sharp and correctly proportioned on narrow screens. */
-.sc-pharmacy-page .sc-pharmacy-gallery__tile--professional {
-  background-image: url('../assets/nexa/pharma/pharmacy-professional-v2.png') !important;
-  background-position: center 42% !important;
+/* Real, licensed pharmacy imagery with one consistent crop on every viewport. */
+.sc-pharmacy-page .sc-pharmacy-gallery__tile--shelf {
+  background-image: url('../assets/nexa/pharma/pharmacy-shelf-bottles-unsplash.webp') !important;
+  background-position: center 52% !important;
   background-size: cover !important;
+}
+.sc-pharmacy-page .sc-pharmacy-gallery__tile--consultation {
+  background-image: url('../assets/nexa/pharma/pharmacy-telehealth-pexels.webp') !important;
+  background-position: center 44% !important;
+  background-size: cover !important;
+}
+.sc-pharmacy-page .sc-pharmacy-gallery__tile--vitamins {
+  background-image: url('../assets/nexa/pharma/pharmacy-vitamins-pexels.webp') !important;
+  background-position: center 48% !important;
+  background-size: cover !important;
+}
+.sc-pharmacy-page .sc-pharmacy-gallery__tile--professional {
+  background-image: url('../assets/nexa/pharma/pharmacy-care-pexels.webp') !important;
+  background-position: center 28% !important;
+  background-size: cover !important;
+}
+.sc-pharmacy-page .sc-pharmacy-categories__image {
+  background-image: url('../assets/nexa/pharma/pharmacy-community-hero.webp') !important;
+  background-position: 61% center !important;
+  background-repeat: no-repeat !important;
+  background-size: cover !important;
+}
+
+/* Keep the care portrait sharp and correctly proportioned on narrow screens. */
+.sc-pharmacy-page .sc-pharmacy-gallery__tile--professional {
+  background-image: url('../assets/nexa/pharma/pharmacy-care-pexels.webp') !important;
+  background-position: center 28% !important;
+  background-size: cover !important;
+}
+
+@media (max-width: 760px) {
+  .sc-pharmacy-page .sc-pharmacy-gallery__tile--professional {
+    background-position: center 22% !important;
+  }
+}
+
+@media (max-width: 760px) {
+  html.nexa-pharma-route .sc-pharmacy-page .sc-pharmacy-gallery__bottom {
+    grid-template-rows: 190px auto !important;
+  }
+  html.nexa-pharma-route .sc-pharmacy-page .sc-pharmacy-gallery__bottom .sc-pharmacy-gallery__tile--professional {
+    height: auto !important;
+    min-height: 0 !important;
+    aspect-ratio: 3 / 2;
+    background-position: center 25% !important;
+  }
+}
+@media (max-width: 400px) {
+  html.nexa-pharma-route .sc-pharmacy-page .sc-pharmacy-gallery__bottom {
+    grid-template-rows: 164px auto !important;
+  }
 }
 
 /* NEXA route integration: keep the reference storefront independent from the other catalogs. */
