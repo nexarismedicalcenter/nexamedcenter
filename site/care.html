@@ -54,11 +54,14 @@
             <span class="nexa-home-eyebrow"><i class="fas fa-heart-pulse" aria-hidden="true"></i> NEXARIS MEDICAL CENTER · NEXA - CARE</span>
             <h1 id="care-title">Prenez soin de vous, simplement</h1>
             <p>Choisissez le service Care qui correspond à votre besoin et consultez les professionnels disponibles.</p>
-            <div class="nexa-home-hero__search nexa-care-hero-shortcuts" aria-label="Accès rapide aux soins Care">
-              <a class="nexa-home-hero__search-choice" href="./catalog.html?type=doctors"><i class="fas fa-user-doctor" aria-hidden="true"></i><span>Médecin, téléconsultation</span></a>
-              <a class="nexa-home-hero__search-choice" href="./catalog.html?type=nurses"><i class="fas fa-house-medical" aria-hidden="true"></i><span>Soins à domicile</span></a>
-              <a class="nexa-home-hero__search-submit" href="#care-services" aria-label="Explorer les soins Nexa Care"><span>Explorer les soins</span><i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-            </div>
+            <form class="nexa-home-hero__search nexa-care-hero-search" id="nexa-care-search" data-nexa-search-form role="search" action="./catalog.html" method="get">
+              <label class="sr-only" for="nexa-care-search-query">Rechercher un médecin, une téléconsultation ou un soin à domicile</label>
+              <i class="fas fa-magnifying-glass nexa-home-hero__search-icon" aria-hidden="true"></i>
+              <input id="nexa-care-search-query" name="q" type="search" maxlength="100" autocomplete="off" placeholder="Médecin, téléconsultation, soin à domicile…">
+              <input name="type" type="hidden" value="doctors">
+              <input name="service" type="hidden" value="">
+              <button class="nexa-home-hero__search-submit" type="submit" aria-label="Rechercher dans Nexa Care"><i class="fas fa-arrow-right" aria-hidden="true"></i></button>
+            </form>
           </div>
           <div class="nexa-home-hero__visual" aria-hidden="true" data-home-reveal>
             <div class="nexa-home-hero__image-frame"><img class="nexa-home-hero__doctor" src="./assets/health/heroes/patient-space.webp" alt="Une médecin accompagne une patiente" fetchpriority="high"></div>
@@ -152,6 +155,7 @@
       </div>
     </div>
   </footer>
+  <script defer src="./home-search.js?v=20261209-care-search"></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>
