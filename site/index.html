@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="./styles/home-template.css?v=20261209-home-hero-mobile">
   <link rel="stylesheet" href="./styles/nexa-site.css">
   <link rel="stylesheet" href="./styles/home-sections.css?v=20261208-home-sections-1">
+  <link rel="stylesheet" href="./styles/home-vibrant.css?v=20261210-home-vibrant-1">
 </head>
 <body>
   <header id="nexa-header-root" class="nexa-site-header" data-nexa-header>
@@ -65,7 +66,7 @@
           <div class="nexa-home-hero__copy" data-home-reveal>
             <span class="nexa-home-eyebrow"><i class="fas fa-heart-pulse" aria-hidden="true"></i> NEXARIS MEDICAL CENTER</span>
             <h1 id="nexa-home-title">Vivez en meilleure santé</h1>
-            <p>Les soins essentiels, les professionnels et les services de santé réunis au même endroit. Trouvez simplement le service qu’il vous faut.</p>
+            <p>Soins, pharmacie, laboratoire et imagerie. Tout commence ici.</p>
             <form class="nexa-home-hero__search" id="nexa-home-search" role="search" action="./catalog.html" method="get">
               <label class="sr-only" for="nexa-home-search-query">Rechercher un médecin, un service de santé ou un médicament</label>
               <i class="fas fa-magnifying-glass nexa-home-hero__search-icon" aria-hidden="true"></i>
@@ -81,119 +82,55 @@
         </div>
       </section>
 
-      <section id="services" class="nexa-home-services" aria-label="Services de NEXARIS MEDICAL CENTER">
-        <div class="nexa-home-wrap nexa-home-services__heading" data-home-reveal>
-          <span class="nexa-home-kicker">LES SERVICES NEXARIS</span>
-          <h2>Un accès simple aux soins dont vous avez besoin</h2>
-          <p>Choisissez un service et consultez les professionnels, disponibilités et informations publiés.</p>
+      <section id="services" class="nexa-home-poles nexa-home-wrap" aria-labelledby="nexa-home-poles-title">
+        <div class="nexa-home-section-heading" data-home-reveal>
+          <div><span class="nexa-home-kicker">LES SERVICES NEXARIS</span><h2 id="nexa-home-poles-title">Les soins, en un seul endroit</h2></div>
         </div>
-        <div class="nexa-home-wrap nexa-home-services__grid">
-          <article id="nexa-care" class="nexa-home-service" data-home-reveal>
-            <span class="nexa-home-service__icon nexa-home-service__icon--blue"><i class="fas fa-video" aria-hidden="true"></i></span>
-            <strong>Téléconsultation</strong><small>Consultez les options de consultation à distance.</small>
-            <a href="./teleconsultation.html">Découvrir le service <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-          </article>
-          <article class="nexa-home-service" data-home-reveal>
-            <span class="nexa-home-service__icon nexa-home-service__icon--teal"><i class="fas fa-house-medical" aria-hidden="true"></i></span>
-            <strong>Visite médicale à domicile</strong><small>Consultez les médecins proposant ce service.</small>
-            <a href="./catalog.html?type=doctors&amp;service=HOME_VISIT">Voir les disponibilités <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-          </article>
-          <article id="nexa-health-services" class="nexa-home-service" data-home-reveal>
-            <span class="nexa-home-service__icon nexa-home-service__icon--green"><i class="fas fa-user-nurse" aria-hidden="true"></i></span>
-            <strong>Soins infirmiers à domicile</strong><small>Parcourez les services infirmiers publiés par les professionnels.</small>
-            <a href="./catalog.html?type=nurses">Découvrir les soins <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-          </article>
-          <article id="nexa-pharma" class="nexa-home-service" data-home-reveal>
-            <span class="nexa-home-service__icon nexa-home-service__icon--purple"><i class="fas fa-prescription-bottle-medical" aria-hidden="true"></i></span>
-            <strong>Nexa - Pharma</strong><small>Consultez les pharmacies et produits réellement publiés.</small>
-            <a href="./catalog.html?type=pharmacies">Voir les pharmacies <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-          </article>
-          <article class="nexa-home-service" data-home-reveal>
-            <span class="nexa-home-service__icon nexa-home-service__icon--orange"><i class="fas fa-flask" aria-hidden="true"></i></span>
-            <strong>Nexa - Lab</strong><small>Recherchez les laboratoires partenaires et leurs offres.</small>
-            <a href="./catalog.html?type=laboratories">Voir les laboratoires <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-          </article>
-          <article class="nexa-home-service" data-home-reveal>
-            <span class="nexa-home-service__icon nexa-home-service__icon--blue"><i class="fas fa-x-ray" aria-hidden="true"></i></span>
-            <strong>Nexa - Imaging</strong><small>Découvrez les centres et services d’imagerie publiés.</small>
-            <a href="./catalog.html?type=imaging-centers">Voir les centres <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-          </article>
+        <div class="nexa-home-poles__grid">
+          <a id="nexa-care" class="nexa-home-pole nexa-home-pole--care" href="./care.html" data-home-reveal>
+            <img src="./assets/health/home/home-care.webp" alt="Une patiente échange avec un soignant" loading="lazy">
+            <span class="nexa-home-pole__content"><span class="nexa-home-pole__label">NEXA CARE</span><strong>Consultations et soins</strong><span class="nexa-home-pole__link">Téléconsultation · À domicile <i class="fas fa-arrow-right" aria-hidden="true"></i></span></span>
+          </a>
+          <a id="nexa-pharma" class="nexa-home-pole nexa-home-pole--pharma" href="./catalog.html?type=pharmacies" data-home-reveal>
+            <img src="./assets/nexa/pharma/pharmacy-shelf-bottles-unsplash.webp" alt="Rayons de médicaments dans une pharmacie" loading="lazy">
+            <span class="nexa-home-pole__content"><span class="nexa-home-pole__label">NEXA PHARMA</span><strong>Pharmacies et médicaments</strong><span class="nexa-home-pole__link">Voir les pharmacies <i class="fas fa-arrow-right" aria-hidden="true"></i></span></span>
+          </a>
+          <a id="nexa-lab" class="nexa-home-pole nexa-home-pole--lab" href="./catalog.html?type=laboratories" data-home-reveal>
+            <img src="./assets/nexa/heroes/lab-public-directory-v2.jpg" alt="Une technicienne analyse un échantillon au laboratoire" loading="lazy">
+            <span class="nexa-home-pole__content"><span class="nexa-home-pole__label">NEXA LAB</span><strong>Analyses médicales</strong><span class="nexa-home-pole__link">Trouver un laboratoire <i class="fas fa-arrow-right" aria-hidden="true"></i></span></span>
+          </a>
+          <a id="nexa-imaging" class="nexa-home-pole nexa-home-pole--imaging" href="./catalog.html?type=imaging-centers" data-home-reveal>
+            <img src="./assets/health/home/home-imaging.webp" alt="Une professionnelle prépare un examen d’imagerie" loading="lazy">
+            <span class="nexa-home-pole__content"><span class="nexa-home-pole__label">NEXA IMAGING</span><strong>Imagerie médicale</strong><span class="nexa-home-pole__link">Voir les centres <i class="fas fa-arrow-right" aria-hidden="true"></i></span></span>
+          </a>
         </div>
-      </section>
-
-      <section class="nexa-home-availability nexa-home-wrap" aria-labelledby="nexa-home-availability-title" data-home-reveal>
-        <span class="nexa-home-availability__icon"><i class="fas fa-calendar-check" aria-hidden="true"></i></span>
-        <div><span class="nexa-home-kicker">INFORMATIONS PRATIQUES</span><h2 id="nexa-home-availability-title">Services, disponibilités et tarifs</h2><p>Les informations sont indiquées sur les fiches des professionnels et établissements partenaires.</p></div>
-        <a class="nexa-home-button nexa-home-button--primary" href="./catalog.html?type=doctors">Consulter le répertoire <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
       </section>
 
       <div class="nexa-home-directory nexa-home-main">
         <section id="pharmacy-highlights" class="nexa-home-directory-section nexa-home-wrap" aria-labelledby="nexa-home-pharmacy-title">
           <div class="nexa-home-section-heading" data-home-reveal>
-            <div><span class="nexa-home-kicker">NEXA - PHARMA</span><h2 id="nexa-home-pharmacy-title">Produits publiés par les pharmacies partenaires</h2><p>Les prix et la disponibilité affichés proviennent du catalogue en direct.</p></div>
-            <a class="nexa-home-text-link" href="./catalog.html?type=pharmacies">Voir toute la pharmacie <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+            <div><span class="nexa-home-kicker">NEXA PHARMA</span><h2 id="nexa-home-pharmacy-title">Produits en pharmacie</h2></div>
+            <a class="nexa-home-text-link" href="./catalog.html?type=pharmacies">Voir tout <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
           </div>
           <div id="nexa-home-products" class="nexa-home-products" aria-live="polite" aria-busy="true">
             <p class="nexa-home-data-state">Chargement des produits publiés…</p>
           </div>
         </section>
 
-        <section class="nexa-home-poles nexa-home-wrap" aria-labelledby="nexa-home-poles-title">
-          <div class="nexa-home-section-heading" data-home-reveal>
-            <div><span class="nexa-home-kicker">LES QUATRE PÔLES</span><h2 id="nexa-home-poles-title">Les services NEXARIS, réunis</h2><p>Parcourez chaque pôle et choisissez le service qui vous convient.</p></div>
-          </div>
-          <div class="nexa-home-poles__grid">
-            <a class="nexa-home-pole nexa-home-pole--care" href="./care.html" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-heart-pulse" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - CARE</span><strong>Consultations et soins</strong><span class="nexa-home-pole__link">Découvrir Care <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
-            <a class="nexa-home-pole nexa-home-pole--lab" href="./catalog.html?type=laboratories" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-flask" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - LAB</span><strong>Analyses de laboratoire</strong><span class="nexa-home-pole__link">Découvrir Lab <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
-            <a class="nexa-home-pole nexa-home-pole--imaging" href="./catalog.html?type=imaging-centers" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-x-ray" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - IMAGING</span><strong>Centres d’imagerie</strong><span class="nexa-home-pole__link">Découvrir Imaging <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
-            <a class="nexa-home-pole nexa-home-pole--pharma" href="./catalog.html?type=pharmacies" data-home-reveal><span class="nexa-home-pole__icon"><i class="fas fa-capsules" aria-hidden="true"></i></span><span class="nexa-home-pole__label">NEXA - PHARMA</span><strong>Pharmacies et médicaments</strong><span class="nexa-home-pole__link">Découvrir Pharma <i class="fas fa-arrow-right" aria-hidden="true"></i></span></a>
-          </div>
-        </section>
-
-        <section id="about-nexaris" class="nexa-home-about nexa-home-wrap" aria-labelledby="nexa-home-about-title" data-home-reveal>
-          <div class="nexa-home-about__visual"><img src="./assets/health/heroes/patient-space.webp" alt="Une professionnelle de santé accompagne une patiente" loading="lazy"></div>
-          <div class="nexa-home-about__copy"><span class="nexa-home-kicker">À PROPOS DE NEXARIS</span><h2 id="nexa-home-about-title">Un même point d’accès pour vos démarches de santé</h2><p>NEXARIS MEDICAL CENTER rassemble des services de soins, de pharmacie, de laboratoire et d’imagerie dans un parcours numérique unique.</p><ul><li><i class="fas fa-circle-check" aria-hidden="true"></i> Des fiches de professionnels et d’établissements publiées</li><li><i class="fas fa-circle-check" aria-hidden="true"></i> Des services consultables depuis votre espace</li><li><i class="fas fa-circle-check" aria-hidden="true"></i> Des informations affichées par les partenaires</li></ul><a class="nexa-home-button nexa-home-button--primary" href="#services">Explorer les services <i class="fas fa-arrow-right" aria-hidden="true"></i></a></div>
-        </section>
-
-        <section id="nexa-home-news" class="nexa-home-content-section nexa-home-wrap" aria-labelledby="nexa-home-news-title">
-          <div class="nexa-home-section-heading" data-home-reveal><div><span class="nexa-home-kicker">ACTUALITÉS & CONSEILS SANTÉ</span><h2 id="nexa-home-news-title">Les informations NEXARIS</h2><p>Les annonces et conseils validés seront publiés dans cet espace.</p></div></div>
-          <div class="nexa-home-empty" data-home-reveal><span><i class="fas fa-newspaper" aria-hidden="true"></i></span><div><strong>Les prochaines actualités seront affichées ici.</strong><p>Aucun article n’est publié pour le moment.</p></div></div>
-        </section>
-
-        <section id="nexa-home-media" class="nexa-home-media nexa-home-wrap" aria-label="Médias NEXARIS">
-          <article class="nexa-home-content-section" aria-labelledby="nexa-home-video-title" data-home-reveal><div class="nexa-home-section-heading"><div><span class="nexa-home-kicker">NEXARIS EN VIDÉOS</span><h2 id="nexa-home-video-title">Nos vidéos</h2></div></div><div class="nexa-home-empty nexa-home-empty--compact"><span><i class="fas fa-circle-play" aria-hidden="true"></i></span><div><strong>Les vidéos officielles seront publiées ici.</strong><p>Aucune vidéo n’est disponible pour le moment.</p></div></div></article>
-          <article class="nexa-home-content-section" aria-labelledby="nexa-home-albums-title" data-home-reveal><div class="nexa-home-section-heading"><div><span class="nexa-home-kicker">GALERIE NEXARIS</span><h2 id="nexa-home-albums-title">Albums photos</h2></div></div><div class="nexa-home-empty nexa-home-empty--compact"><span><i class="fas fa-images" aria-hidden="true"></i></span><div><strong>Les albums validés apparaîtront ici.</strong><p>Aucune photo publique n’est disponible pour le moment.</p></div></div></article>
-        </section>
-
-        <section id="nexa-home-partners" class="nexa-home-partners nexa-home-wrap" aria-labelledby="nexa-home-partners-title" data-home-reveal>
-          <div class="nexa-home-partners__copy"><span class="nexa-home-kicker">RÉSEAU NEXARIS</span><h2 id="nexa-home-partners-title">Nos partenaires de santé</h2><p>Les établissements et professionnels affichés dans le répertoire sont publiés après vérification. Aucun logo ni nom de partenaire n’est montré sans profil public validé.</p></div>
-          <a class="nexa-home-button nexa-home-button--light" href="./candidature-partenaire.html">Devenir partenaire <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
-        </section>
-
         <section id="medical-team" class="nexa-home-directory-section nexa-home-wrap" aria-labelledby="nexa-home-team-title">
-          <div class="nexa-home-section-heading" data-home-reveal><div><span class="nexa-home-kicker">PROFESSIONNELS VÉRIFIÉS</span><h2 id="nexa-home-team-title">L’équipe médicale</h2><p>Les profils visibles ici sont ceux publiés par les professionnels NEXARIS vérifiés.</p></div><a class="nexa-home-text-link" href="./catalog.html?type=doctors">Voir tous les médecins <i class="fas fa-arrow-right" aria-hidden="true"></i></a></div>
+          <div class="nexa-home-section-heading" data-home-reveal><div><span class="nexa-home-kicker">PROFESSIONNELS</span><h2 id="nexa-home-team-title">Rencontrez nos médecins</h2></div><a class="nexa-home-text-link" href="./catalog.html?type=doctors">Voir tous <i class="fas fa-arrow-right" aria-hidden="true"></i></a></div>
           <div id="nexa-home-doctors" class="nexa-home-doctors" aria-live="polite" aria-busy="true"><p class="nexa-home-data-state">Chargement des profils publiés…</p></div>
         </section>
 
-        <section id="nexa-home-practical" class="nexa-home-practical nexa-home-wrap" aria-labelledby="nexa-home-practical-title" data-home-reveal>
-          <div class="nexa-home-practical__intro"><span class="nexa-home-kicker">INFORMATIONS PRATIQUES</span><h2 id="nexa-home-practical-title">Trouvez les informations utiles auprès des partenaires</h2><p>Les coordonnées, horaires, services et tarifs sont présentés sur les fiches publiées des professionnels et établissements.</p></div>
-          <div class="nexa-home-practical__links"><a href="./catalog.html?type=doctors"><i class="fas fa-user-doctor" aria-hidden="true"></i><span><strong>Professionnels de santé</strong><small>Consulter les profils publiés</small></span><i class="fas fa-arrow-right" aria-hidden="true"></i></a><a href="./catalog.html?type=pharmacies"><i class="fas fa-prescription-bottle-medical" aria-hidden="true"></i><span><strong>Pharmacies</strong><small>Voir les partenaires et produits publiés</small></span><i class="fas fa-arrow-right" aria-hidden="true"></i></a><a href="./catalog.html?type=laboratories"><i class="fas fa-flask" aria-hidden="true"></i><span><strong>Laboratoires</strong><small>Consulter les établissements et offres publiés</small></span><i class="fas fa-arrow-right" aria-hidden="true"></i></a><a href="./catalog.html?type=imaging-centers"><i class="fas fa-x-ray" aria-hidden="true"></i><span><strong>Centres d’imagerie</strong><small>Consulter les partenaires et services publiés</small></span><i class="fas fa-arrow-right" aria-hidden="true"></i></a></div>
-        </section>
-
         <section id="patient-space" class="nexa-home-benefits nexa-home-wrap" aria-labelledby="nexa-home-benefits-title">
-          <div class="nexa-home-benefits__visual" data-home-reveal><img src="./assets/health/heroes/template-home-privacy.webp" alt="Une personne consulte ses informations de santé en ligne" loading="lazy"></div>
-          <div class="nexa-home-benefits__copy" data-home-reveal><span class="nexa-home-kicker">VOTRE ESPACE SANTÉ</span><h2 id="nexa-home-benefits-title">Votre santé. Vos informations.</h2><p>Retrouvez vos services et vos démarches NEXARIS depuis votre espace personnel sécurisé.</p><a class="nexa-home-text-link" href="./espace-patient.html">Découvrir mon espace santé <i class="fas fa-arrow-right" aria-hidden="true"></i></a></div>
-        </section>
-
-        <section class="nexa-home-app nexa-home-wrap" aria-labelledby="nexa-home-app-title" data-home-reveal>
-          <div class="nexa-home-app__copy"><span class="nexa-home-kicker">NEXARIS, PARTOUT AVEC VOUS</span><h2 id="nexa-home-app-title">Vos services de santé, à portée de main</h2><p>Retrouvez les quatre pôles NEXARIS depuis votre téléphone ou votre ordinateur.</p><a class="nexa-home-button nexa-home-button--primary" href="#services">Découvrir les services <i class="fas fa-arrow-right" aria-hidden="true"></i></a></div>
-          <div class="nexa-home-app__visual"><img src="./assets/health/heroes/patient-space.webp" alt="Une professionnelle de santé accompagne une patiente" loading="lazy"></div>
+          <div class="nexa-home-benefits__visual" data-home-reveal><img src="./assets/health/home/home-patient-space.webp" alt="Une médecin consulte un patient à distance" loading="lazy"></div>
+          <div class="nexa-home-benefits__copy" data-home-reveal><span class="nexa-home-kicker">ESPACE PATIENT</span><h2 id="nexa-home-benefits-title">Vos soins, à portée de main.</h2><a class="nexa-home-text-link" href="./espace-patient.html">Accéder à mon espace <i class="fas fa-arrow-right" aria-hidden="true"></i></a></div>
         </section>
 
         <section id="professionals" class="nexa-home-pro" aria-labelledby="nexa-home-pro-title" data-home-reveal>
           <div class="nexa-home-wrap nexa-home-pro__inner">
-            <div class="nexa-home-pro__visual"><img src="./assets/health/heroes/template-home-professionals.webp" alt="Une professionnelle échange avec une patiente" loading="lazy"></div>
-            <div class="nexa-home-pro__copy"><span class="nexa-home-kicker">VOUS ÊTES SOIGNANT ?</span><h2 id="nexa-home-pro-title">Rejoignez NEXARIS</h2><strong>Découvrez les parcours destinés aux professionnels de santé.</strong><ul><li>Présentez vos services aux patients</li><li>Proposez des consultations et des soins à domicile</li><li>Rejoignez un pôle NEXARIS adapté à votre activité</li></ul><a class="nexa-home-button nexa-home-button--primary" href="./professionnels.html">Découvrir les candidatures <i class="fas fa-arrow-right" aria-hidden="true"></i></a></div>
+            <div class="nexa-home-pro__visual"><img src="./assets/health/home/home-professionals.webp" alt="Portrait d’une professionnelle de santé" loading="lazy"></div>
+            <div class="nexa-home-pro__copy"><span class="nexa-home-kicker">POUR LES PROFESSIONNELS</span><h2 id="nexa-home-pro-title">Rejoignez NEXARIS</h2><a class="nexa-home-button nexa-home-button--primary" href="./professionnels.html">Créer mon profil <i class="fas fa-arrow-right" aria-hidden="true"></i></a> <a class="nexa-home-text-link" href="./candidature-partenaire.html">Devenir partenaire</a></div>
           </div>
         </section>
       </div>

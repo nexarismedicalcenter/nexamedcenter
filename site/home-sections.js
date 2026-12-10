@@ -44,11 +44,10 @@ function renderProduct(product) {
   const detail = [product.dci, product.dosage, product.pharmaceuticalForm].filter(Boolean).join(" · ");
   card.append(icon, name);
   if (detail) card.append(makeElement("p", "", detail));
-  const pharmacy = makeElement("p", "nexa-home-product__provider", product.pharmacyName || "Pharmacie partenaire NEXA");
-  card.append(pharmacy);
+  if (product.pharmacyName) card.append(makeElement("p", "nexa-home-product__provider", product.pharmacyName));
   const footer = makeElement("div", "nexa-home-product__footer");
   footer.append(makeElement("strong", "nexa-home-product__price", formatHTG(product.price)));
-  footer.append(makeElement("span", "nexa-home-product__badge", product.prescriptionRequired ? "Ordonnance requise" : "Publié par le partenaire"));
+  if (product.prescriptionRequired) footer.append(makeElement("span", "nexa-home-product__badge", "Ordonnance requise"));
   card.append(footer);
   return card;
 }
@@ -59,13 +58,13 @@ async function loadProducts() {
     const payload = await readPublicList("nexaPharmacyPublicProducts");
     const products = Array.isArray(payload.products) ? payload.products.slice(0, 4) : [];
     if (!products.length) {
-      setEmptyState(productsRoot, "Aucun produit n’est publié et disponible pour le moment. Consultez le catalogue pour voir les prochaines disponibilités.");
+      setEmptyState(productsRoot, "Aucun produit disponible pour le moment.");
       return;
     }
     productsRoot.replaceChildren(...products.map(renderProduct));
     productsRoot.setAttribute("aria-busy", "false");
   } catch {
-    setEmptyState(productsRoot, "Le catalogue pharmaceutique est momentanément indisponible. Vous pouvez consulter la page Nexa - Pharma.");
+    setEmptyState(productsRoot, "Catalogue temporairement indisponible.");
   }
 }
 
@@ -94,9 +93,6 @@ function renderDoctor(doctor) {
   if (specialty) card.append(makeElement("p", "nexa-home-doctor-card__specialty", specialty));
   const location = [doctor.commune, doctor.department].filter(Boolean).join(", ");
   if (location) card.append(makeElement("p", "", location));
-  const link = makeElement("a", "nexa-home-doctor-card__link", "Voir le répertoire médical");
-  link.href = "./catalog.html?type=doctors";
-  card.append(link);
   return card;
 }
 
@@ -106,13 +102,13 @@ async function loadDoctors() {
     const payload = await readPublicList("publicCatalog", { type: "doctors" });
     const doctors = Array.isArray(payload.results) ? payload.results.slice(0, 3) : [];
     if (!doctors.length) {
-      setEmptyState(doctorsRoot, "Aucun profil médical vérifié n’est publié pour le moment. Les nouveaux profils apparaîtront après validation.");
+      setEmptyState(doctorsRoot, "Aucun profil médical publié pour le moment.");
       return;
     }
     doctorsRoot.replaceChildren(...doctors.map(renderDoctor));
     doctorsRoot.setAttribute("aria-busy", "false");
   } catch {
-    setEmptyState(doctorsRoot, "Le répertoire médical est momentanément indisponible. Réessayez depuis la page des médecins.");
+    setEmptyState(doctorsRoot, "Répertoire momentanément indisponible.");
   }
 }
 
