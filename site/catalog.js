@@ -5,7 +5,7 @@ const NURSING_PUBLIC_CATALOG_URL = FUNCTIONS_BASE_URL + "/nexaNursingPublicCatal
 const DIAGNOSTIC_OFFERS_URL = FUNCTIONS_BASE_URL + "/nexaDiagnosticPublicOffers";
 const PHARMACY_PRODUCTS_URL = FUNCTIONS_BASE_URL + "/nexaPharmacyPublicProducts";
 const catalogLabels = {
-  doctors: { title: "Nexa - Care", description: "Trouvez un médecin et explorez les possibilités de soins NEXARIS.", icon: "fa-user-doctor" },
+  doctors: { title: "Nexa Care", description: "Trouvez un médecin et explorez les possibilités de soins NEXARIS.", icon: "fa-user-doctor" },
   nurses: { title: "Soins infirmiers à domicile", description: "Consultez les services, zones, tarifs et périodes de travail proposés par les infirmier·ères NEXARIS.", icon: "fa-user-nurse" },
   pharmacies: { title: "Nexa - Pharma", description: "Retrouvez les pharmacies et services pharmaceutiques partenaires.", icon: "fa-prescription-bottle-medical" },
   laboratories: { title: "Nexa - Lab", description: "Consultez les laboratoires et leurs services disponibles.", icon: "fa-flask" },

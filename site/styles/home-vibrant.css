@@ -1,6 +1,7 @@
 /* Photographic, compact homepage sections. Loaded after the shared home styles. */
 .nexa-home-redesign .nexa-home-poles { padding-top: clamp(1.5rem, 3vw, 2.6rem); }
 .nexa-home-redesign .nexa-home-poles__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(.65rem, 1.5vw, 1rem); }
+.nexa-home-care .nexa-home-poles__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .nexa-home-redesign .nexa-home-pole { position: relative; isolation: isolate; min-width: 0; min-height: clamp(190px, 20vw, 280px); display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; padding: clamp(1rem, 2vw, 1.4rem); border: 0; border-radius: 18px; color: #fff; background: #123e5e; text-decoration: none; box-shadow: 0 10px 26px rgba(12, 43, 68, .14); transition: transform .2s ease, box-shadow .2s ease; }
 .nexa-home-redesign .nexa-home-pole::after { position: absolute; z-index: -1; inset: 0; content: ""; background: linear-gradient(180deg, rgba(4, 26, 43, .02) 20%, rgba(4, 26, 43, .84) 100%); }
 .nexa-home-redesign .nexa-home-pole > img { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; display: block; object-fit: cover; transition: transform .35s ease; }
@@ -23,6 +24,7 @@
 }
 @media (max-width: 700px) {
   .nexa-home-redesign .nexa-home-poles__grid { gap: .7rem; }
+  .nexa-home-care .nexa-home-poles__grid { grid-template-columns: 1fr; }
   .nexa-home-redesign .nexa-home-pole { min-height: 190px; padding: 1rem; border-radius: 14px; }
   .nexa-home-redesign .nexa-home-benefits { grid-template-columns: 1fr; gap: 1.1rem; padding: 1.1rem; }
   .nexa-home-redesign .nexa-home-benefits__visual img { max-height: none; aspect-ratio: 1.6; }

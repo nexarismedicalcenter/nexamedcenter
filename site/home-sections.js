@@ -1,7 +1,6 @@
 import { FUNCTIONS_BASE_URL } from "./firebase-config.js";
 import { fetchNexaPublicFunction } from "./firebase-client.js";
 
-const productsRoot = document.querySelector("#nexa-home-products");
 const doctorsRoot = document.querySelector("#nexa-home-doctors");
 
 function makeElement(tag, className, text) {
@@ -26,46 +25,6 @@ function setEmptyState(root, message) {
   state.setAttribute("role", "status");
   root.replaceChildren(state);
   root.setAttribute("aria-busy", "false");
-}
-
-function formatHTG(value) {
-  const amount = Number(value);
-  if (!Number.isSafeInteger(amount) || amount <= 0) return "Prix à confirmer";
-  return new Intl.NumberFormat("fr-HT", { maximumFractionDigits: 0 }).format(amount) + " HTG";
-}
-
-function renderProduct(product) {
-  const card = makeElement("article", "nexa-home-product");
-  const icon = makeElement("span", "nexa-home-product__icon");
-  icon.setAttribute("aria-hidden", "true");
-  const iconGlyph = makeElement("i", "fas fa-capsules");
-  icon.append(iconGlyph);
-  const name = makeElement("h3", "", product.name || "Produit publié");
-  const detail = [product.dci, product.dosage, product.pharmaceuticalForm].filter(Boolean).join(" · ");
-  card.append(icon, name);
-  if (detail) card.append(makeElement("p", "", detail));
-  if (product.pharmacyName) card.append(makeElement("p", "nexa-home-product__provider", product.pharmacyName));
-  const footer = makeElement("div", "nexa-home-product__footer");
-  footer.append(makeElement("strong", "nexa-home-product__price", formatHTG(product.price)));
-  if (product.prescriptionRequired) footer.append(makeElement("span", "nexa-home-product__badge", "Ordonnance requise"));
-  card.append(footer);
-  return card;
-}
-
-async function loadProducts() {
-  if (!productsRoot) return;
-  try {
-    const payload = await readPublicList("nexaPharmacyPublicProducts");
-    const products = Array.isArray(payload.products) ? payload.products.slice(0, 4) : [];
-    if (!products.length) {
-      setEmptyState(productsRoot, "Aucun produit disponible pour le moment.");
-      return;
-    }
-    productsRoot.replaceChildren(...products.map(renderProduct));
-    productsRoot.setAttribute("aria-busy", "false");
-  } catch {
-    setEmptyState(productsRoot, "Catalogue temporairement indisponible.");
-  }
 }
 
 function renderDoctor(doctor) {
@@ -112,4 +71,4 @@ async function loadDoctors() {
   }
 }
 
-void Promise.allSettled([loadProducts(), loadDoctors()]);
+void loadDoctors();
