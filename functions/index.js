@@ -2837,6 +2837,7 @@ Object.assign(exports, createNexaPartnerFunctions({
 
 Object.assign(exports, createNexaAdminPharmacyFunctions({
   db,
+  auth,
   FieldValue,
   ApiError,
   requireUser,

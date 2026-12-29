@@ -256,17 +256,171 @@ function pharmacyPrescriptionAudit(order, prescriptionSnapshot) {
 }
 
 module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
-  const { db, FieldValue, ApiError, requireUser, requireAppCheckToken, enforceUserRateLimit, setCors, fail, logger, createNexaNotification } = dependencies;
+  const { db, auth, FieldValue, ApiError, requireUser, requireAppCheckToken, enforceUserRateLimit, setCors, fail, logger, createNexaNotification } = dependencies;
+
+  function configuredAdminUids() {
+    return new Set(String(process.env.NEXA_ADMIN_UIDS || "").split(",").map((value) => value.trim()).filter(Boolean));
+  }
+
+  async function requireNexaRootAdmin(req, action, limit) {
+    const admin = await requireUser(req);
+    await requireAppCheckToken(req);
+    const administrators = configuredAdminUids();
+    if (!administrators.size) throw new ApiError(503, "admin-access-not-configured", "L’accès administrateur NEXA n’est pas configuré.");
+    if (!administrators.has(admin.uid)) throw new ApiError(403, "administrator-required", "Accès administrateur principal requis.");
+    await enforceUserRateLimit(admin.uid, action, limit, 60_000);
+    return admin;
+  }
 
   async function requireNexaPharmacyAdmin(req, action, limit) {
     const admin = await requireUser(req);
     await requireAppCheckToken(req);
-    const administrators = new Set(String(process.env.NEXA_ADMIN_UIDS || "").split(",").map((value) => value.trim()).filter(Boolean));
+    const administrators = configuredAdminUids();
     if (!administrators.size) throw new ApiError(503, "admin-access-not-configured", "L’accès administrateur NEXA n’est pas configuré.");
-    if (!administrators.has(admin.uid)) throw new ApiError(403, "administrator-required", "Accès administrateur requis.");
+    if (!administrators.has(admin.uid)) {
+      const roleSnapshot = await db.collection("nexaAdminStaffRoles").doc(admin.uid).get();
+      const role = roleSnapshot.exists ? roleSnapshot.data() || {} : {};
+      if (role.status !== "ACTIVE" || role.role !== "pharmacy_admin") {
+        throw new ApiError(403, "administrator-required", "Accès administrateur pharmacie requis.");
+      }
+    }
     await enforceUserRateLimit(admin.uid, action, limit, 60_000);
     return admin;
   }
+
+  const nexaAdminDashboardAccess = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    try {
+      const admin = await requireUser(req);
+      await requireAppCheckToken(req);
+      const administrators = configuredAdminUids();
+      if (!administrators.size) throw new ApiError(503, "admin-access-not-configured", "L’accès administrateur NEXA n’est pas configuré.");
+      await enforceUserRateLimit(admin.uid, "admin-dashboard-access", 30, 60_000);
+      const scope = administrators.has(admin.uid)
+        ? "ROOT"
+        : await (async () => {
+          const snapshot = await db.collection("nexaAdminStaffRoles").doc(admin.uid).get();
+          const role = snapshot.exists ? snapshot.data() || {} : {};
+          return role.status === "ACTIVE" && role.role === "pharmacy_admin" ? "PHARMACY" : "";
+        })();
+      if (!scope) throw new ApiError(403, "administrator-required", "Ce compte n’a pas d’accès au dashboard NEXARIS.");
+      res.set("Cache-Control", "no-store, max-age=0");
+      return res.status(200).json({ ok: true, scope });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA admin dashboard access check failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-access-unavailable", "L’accès au dashboard NEXARIS n’a pas pu être vérifié.");
+    }
+  });
+
+  const nexaAdminPharmacyStaffRoles = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (!["GET", "POST"].includes(req.method)) { res.set("Allow", "GET, POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    if (req.method === "POST" && ((Number(req.get("Content-Length")) || 0) > 4_096 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 4_096))) {
+      return fail(res, 413, "request-too-large", "La demande de rôle dépasse la taille autorisée.");
+    }
+    try {
+      const admin = await requireNexaRootAdmin(req, req.method === "GET" ? "admin-pharmacy-staff-list" : "admin-pharmacy-staff-update", req.method === "GET" ? 30 : 20);
+      const collection = db.collection("nexaAdminStaffRoles");
+      res.set("Cache-Control", "no-store, max-age=0");
+      if (req.method === "GET") {
+        const cursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+        if (cursor && (cursor.length > 128 || /[\/\u0000-\u001f\u007f]/.test(cursor))) {
+          throw new ApiError(400, "invalid-pharmacy-staff-cursor", "Le repère du personnel pharmacie n’est pas valide.");
+        }
+        let query = collection.where("role", "==", "pharmacy_admin").orderBy(FieldPath.documentId(), "asc");
+        if (cursor) query = query.startAfter(cursor);
+        const snapshot = await query.limit(51).get();
+        const page = snapshot.docs.slice(0, 50);
+        const staff = page.map((document) => {
+          const record = document.data() || {};
+          return {
+            uid: document.id,
+            role: "pharmacy_admin",
+            status: ["ACTIVE", "SUSPENDED", "REVOKED"].includes(record.status) ? record.status : "REVOKED",
+            createdAt: record.createdAt?.toDate?.()?.toISOString?.() || null,
+            updatedAt: record.updatedAt?.toDate?.()?.toISOString?.() || null,
+          };
+        });
+        await db.collection("adminAuditLogs").doc().create({
+          actorUid: admin.uid,
+          action: "pharmacy_staff_roles_listed",
+          resultCount: staff.length,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        return res.status(200).json({ ok: true, staff, nextCursor: snapshot.docs.length > 50 ? page[page.length - 1]?.id || null : null });
+      }
+
+      const body = getBody(req);
+      if (!body || Object.keys(body).some((key) => !["action", "uid", "role"].includes(key))) {
+        throw new ApiError(400, "invalid-pharmacy-staff-request", "La demande de rôle n’est pas valide.");
+      }
+      const uid = clean(body.uid, 128);
+      const action = clean(body.action, 24).toUpperCase();
+      if (!uid || uid.length > 128 || /[\/\u0000-\u001f\u007f]/.test(uid)) {
+        throw new ApiError(400, "invalid-staff-uid", "Indiquez un UID Firebase Authentication valide.");
+      }
+      if (configuredAdminUids().has(uid)) throw new ApiError(409, "root-admin-role-immutable", "Les administrateurs principaux sont gérés par la configuration NEXA.");
+      if (!["GRANT", "SUSPEND", "REVOKE"].includes(action)) {
+        throw new ApiError(400, "invalid-staff-action", "Choisissez une action de rôle autorisée.");
+      }
+      if (action === "GRANT" && body.role !== "pharmacy_admin") {
+        throw new ApiError(400, "invalid-staff-role", "Le rôle disponible est pharmacy_admin.");
+      }
+
+      if (action === "GRANT") {
+        let userRecord;
+        try { userRecord = await auth.getUser(uid); } catch (error) {
+          if (error?.code === "auth/user-not-found") throw new ApiError(404, "staff-auth-user-not-found", "Aucun compte Firebase Authentication ne correspond à cet UID.");
+          if (["auth/invalid-uid", "auth/invalid-argument"].includes(error?.code)) throw new ApiError(400, "invalid-staff-uid", "Indiquez l’UID Firebase Authentication, pas une adresse e-mail.");
+          throw error;
+        }
+        if (userRecord.disabled) throw new ApiError(409, "staff-auth-user-disabled", "Ce compte Firebase Authentication est désactivé.");
+      }
+
+      const reference = collection.doc(uid);
+      const now = FieldValue.serverTimestamp();
+      const result = await db.runTransaction(async (transaction) => {
+        const priorSnapshot = await transaction.get(reference);
+        const prior = priorSnapshot.exists ? priorSnapshot.data() || {} : {};
+        const nextStatus = action === "GRANT" ? "ACTIVE" : action === "SUSPEND" ? "SUSPENDED" : "REVOKED";
+        if (prior.role === "pharmacy_admin" && prior.status === nextStatus) return { alreadyApplied: true, status: nextStatus };
+        if (action !== "GRANT" && (!priorSnapshot.exists || prior.role !== "pharmacy_admin")) {
+          throw new ApiError(404, "pharmacy-staff-role-not-found", "Ce rôle pharmacie n’existe pas dans NEXARIS.");
+        }
+        const record = {
+          uid,
+          role: "pharmacy_admin",
+          status: nextStatus,
+          createdAt: prior.createdAt || now,
+          updatedAt: now,
+          updatedByUid: admin.uid,
+        };
+        transaction.set(reference, record);
+        return { alreadyApplied: false, status: nextStatus };
+      });
+
+      if (!result.alreadyApplied) {
+        await db.collection("adminAuditLogs").doc().create({
+          actorUid: admin.uid,
+          action: "pharmacy_staff_role_updated",
+          resource: reference.path,
+          targetUid: uid,
+          role: "pharmacy_admin",
+          status: result.status,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+      return res.status(200).json({ ok: true, uid, role: "pharmacy_admin", status: result.status, alreadyApplied: result.alreadyApplied });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA admin pharmacy staff roles failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-pharmacy-staff-unavailable", "Les accès du personnel pharmacie ne sont pas disponibles.");
+    }
+  });
 
   async function readPharmacyLowStockDefault() {
     const snapshot = await db.collection("nexaAdminSettings").doc("pharmacy").get();
@@ -1741,5 +1895,5 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
-  return { nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacySettings, nexaAdminPharmacyDeliveryZones, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
+  return { nexaAdminDashboardAccess, nexaAdminPharmacyStaffRoles, nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacySettings, nexaAdminPharmacyDeliveryZones, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
 };
