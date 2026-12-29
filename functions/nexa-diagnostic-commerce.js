@@ -125,6 +125,7 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
       const patientRef = db.collection("patientProfiles").doc(user.uid);
       const offerRefs = offerIds.map((id) => db.collection("diagnosticOffers").doc(id));
       const prescriptionRef = prescriptionId ? db.collection("clinicalPrescriptions").doc(prescriptionId) : null;
+      const diagnosticSettingsRef = db.collection("nexaAdminSettings").doc("diagnosticServices");
       const orderRef = db.collection("nexaOrders").doc();
       const paymentRef = randomBytes(24).toString("base64url");
       if (!PAYMENT_REFERENCE_PATTERN.test(paymentRef)) throw new ApiError(500, "payment-reference-failed", "La commande ne peut pas être créée.");
@@ -138,11 +139,12 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
       const result = await db.runTransaction(async (transaction) => {
         const snapshots = await Promise.all([
           transaction.get(patientRef), ...offerRefs.map((ref) => transaction.get(ref)),
-          ...(prescriptionRef ? [transaction.get(prescriptionRef)] : []), transaction.get(requestRef),
+          ...(prescriptionRef ? [transaction.get(prescriptionRef)] : []), transaction.get(diagnosticSettingsRef), transaction.get(requestRef),
         ]);
         const patient = snapshots[0];
         const offersSnapshots = snapshots.slice(1, 1 + offerRefs.length);
         const prescriptionSnapshot = prescriptionRef ? snapshots[1 + offerRefs.length] : null;
+        const diagnosticSettingsSnapshot = snapshots[1 + offerRefs.length + (prescriptionRef ? 1 : 0)];
         const prior = snapshots[snapshots.length - 1];
         if (prior.exists) {
           if (prior.get("uid") !== user.uid || prior.get("fingerprint") !== fingerprint) throw new ApiError(409, "order-request-conflict", "Cette référence a déjà servi pour une autre commande. Rechargez le catalogue.");
@@ -160,6 +162,10 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
           return offer;
         });
         const providerType = String(offers[0].providerType);
+        const serviceEnabledField = providerType === "laboratory" ? "laboratoryEnabled" : "imagingEnabled";
+        if (diagnosticSettingsSnapshot.exists && diagnosticSettingsSnapshot.get(serviceEnabledField) === false) {
+          throw new ApiError(409, "diagnostic-service-disabled", "Ce service n’accepte pas de nouvelles commandes pour le moment.");
+        }
         const providerUid = String(offers[0].providerUid || "");
         if (!/^[A-Za-z0-9_-]{1,128}$/.test(providerUid)) throw new ApiError(409, "diagnostic-provider-unavailable", "Le centre associé à cette offre n’est pas valide.");
         if (offers.some((offer) => offer.providerType !== providerType || offer.providerUid !== providerUid)) throw new ApiError(400, "single-diagnostic-provider-required", "Un panier doit contenir des examens du même centre.");

@@ -35,6 +35,11 @@ module.exports = function createNexaDiagnosticCatalogFunctions(dependencies) {
 
     try {
       await requireAppCheckToken(req);
+      const serviceSettingsSnapshot = await db.collection("nexaAdminSettings").doc("diagnosticServices").get();
+      const serviceSettings = serviceSettingsSnapshot.exists ? serviceSettingsSnapshot.data() || {} : {};
+      const enabled = (type) => serviceSettings[type === "laboratory" ? "laboratoryEnabled" : "imagingEnabled"] !== false;
+      if (requestedType && !enabled(requestedType)) return res.status(200).json({ ok: true, offers: [], hasMore: false, nextCursor: null });
+      if (!requestedType && !enabled("laboratory") && !enabled("imaging")) return res.status(200).json({ ok: true, offers: [], hasMore: false, nextCursor: null });
       const offersQuery = db.collection("diagnosticOffers")
         .where("publicationStatus", "==", "PUBLISHED")
         .where("active", "==", true)
@@ -54,7 +59,7 @@ module.exports = function createNexaDiagnosticCatalogFunctions(dependencies) {
         .map((doc) => ({ ...doc.data(), id: doc.id }))
         .filter((offer) => offer.publicationStatus === "PUBLISHED" && offer.active === true &&
           ["laboratory", "imaging"].includes(String(offer.providerType)) &&
-          (!requestedType || offer.providerType === requestedType) && offer.requestedAvailability !== false);
+          enabled(String(offer.providerType)) && (!requestedType || offer.providerType === requestedType) && offer.requestedAvailability !== false);
       const providerIds = [...new Set(candidates
         .map((offer) => String(offer.providerUid || ""))
         .filter((uid) => /^[A-Za-z0-9_-]{1,128}$/.test(uid)))];

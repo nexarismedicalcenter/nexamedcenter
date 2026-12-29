@@ -185,5 +185,43 @@ module.exports = function createNexaAdminDiagnosticOfferFunctions(dependencies) 
     }
   });
 
-  return { nexaAdminDiagnosticOffers };
+  const nexaAdminDiagnosticSettings = onRequest({ region: REGION, maxInstances: 10 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (!["GET", "POST"].includes(req.method)) { res.set("Allow", "GET, POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    if (req.method === "POST" && ((Number(req.get("Content-Length")) || 0) > 4_096 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 4_096))) return fail(res, 413, "request-too-large", "Les réglages dépassent la taille autorisée.");
+    try {
+      const admin = await requireUser(req);
+      await requireAppCheckToken(req);
+      const administrators = new Set(String(process.env.NEXA_ADMIN_UIDS || "").split(",").map((value) => value.trim()).filter(Boolean));
+      if (!administrators.size) throw new ApiError(503, "admin-access-not-configured", "L’accès administrateur NEXA n’est pas configuré.");
+      if (!administrators.has(admin.uid)) throw new ApiError(403, "administrator-required", "Accès administrateur requis.");
+      await enforceUserRateLimit(admin.uid, req.method === "GET" ? "admin-diagnostic-settings-read" : "admin-diagnostic-settings-save", req.method === "GET" ? 30 : 20, 60_000);
+      res.set("Cache-Control", "no-store, max-age=0");
+      const settingsRef = db.collection("nexaAdminSettings").doc("diagnosticServices");
+
+      if (req.method === "GET") {
+        const snapshot = await settingsRef.get();
+        const data = snapshot.exists ? snapshot.data() || {} : {};
+        const settings = { laboratoryEnabled: data.laboratoryEnabled !== false, imagingEnabled: data.imagingEnabled !== false };
+        await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "diagnostic_service_settings_viewed", createdAt: FieldValue.serverTimestamp() });
+        return res.status(200).json({ ok: true, settings });
+      }
+
+      const body = requestBody(req);
+      if (!body || Object.keys(body).sort().join(",") !== "action,imagingEnabled,laboratoryEnabled" || body.action !== "SAVE" || typeof body.laboratoryEnabled !== "boolean" || typeof body.imagingEnabled !== "boolean") {
+        throw new ApiError(400, "invalid-diagnostic-settings", "Les états des services laboratoire et imagerie doivent être indiqués.");
+      }
+      const settings = { laboratoryEnabled: body.laboratoryEnabled, imagingEnabled: body.imagingEnabled, updatedByUid: admin.uid, updatedAt: FieldValue.serverTimestamp() };
+      await settingsRef.set(settings);
+      await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "diagnostic_service_settings_updated", resource: settingsRef.path, laboratoryEnabled: body.laboratoryEnabled, imagingEnabled: body.imagingEnabled, createdAt: FieldValue.serverTimestamp() });
+      return res.status(200).json({ ok: true, settings: { laboratoryEnabled: body.laboratoryEnabled, imagingEnabled: body.imagingEnabled } });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA diagnostic service settings failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-diagnostic-settings-unavailable", "Les réglages des services diagnostiques ne sont pas accessibles.");
+    }
+  });
+
+  return { nexaAdminDiagnosticOffers, nexaAdminDiagnosticSettings };
 };
