@@ -195,7 +195,7 @@ module.exports = function createNexaDiagnosticProviderFunctions(dependencies) {
       const providerRef = db.collection("providerProfiles").doc(user.uid);
       const provider = await providerRef.get();
       const type = String(provider.get("type") || "");
-      if (!provider.exists || !["laboratory", "imaging"].includes(type) || provider.get("status") !== "verified" || provider.get("publiclyListed") !== true) {
+      if (!provider.exists || !["laboratory", "imaging"].includes(type) || provider.get("status") !== "verified") {
         throw new ApiError(403, "verified-diagnostic-provider-required", "La gestion des commandes est réservée aux centres NEXA vérifiés.");
       }
       await enforceUserRateLimit(user.uid, req.method === "GET" ? "diagnostic-orders-read" : "diagnostic-order-update", req.method === "GET" ? 60 : 30, 60_000);
@@ -283,7 +283,7 @@ module.exports = function createNexaDiagnosticProviderFunctions(dependencies) {
         const [freshProvider, orderSnapshot, alertSnapshot] = await Promise.all([
           transaction.get(providerRef), transaction.get(orderRef), transaction.get(alertRef),
         ]);
-        if (!freshProvider.exists || freshProvider.get("type") !== type || freshProvider.get("status") !== "verified" || freshProvider.get("publiclyListed") !== true) {
+        if (!freshProvider.exists || freshProvider.get("type") !== type || freshProvider.get("status") !== "verified") {
           throw new ApiError(403, "provider-no-longer-authorized", "Le profil partenaire n’est plus autorisé à traiter des commandes.");
         }
         if (!orderSnapshot.exists || orderSnapshot.get("providerUid") !== user.uid || orderSnapshot.get("kind") !== type) {
@@ -388,7 +388,7 @@ module.exports = function createNexaDiagnosticProviderFunctions(dependencies) {
             transaction.get(providerRef), transaction.get(orderRef), transaction.get(claimRef),
           ]);
           const providerType = String(provider.get("type") || "");
-          if (!provider.exists || !["laboratory", "imaging"].includes(providerType) || provider.get("status") !== "verified" || provider.get("publiclyListed") !== true) {
+          if (!provider.exists || !["laboratory", "imaging"].includes(providerType) || provider.get("status") !== "verified") {
             throw new ApiError(403, "verified-diagnostic-provider-required", "Le dépôt est réservé aux centres NEXA vérifiés.");
           }
           if (!orderSnapshot.exists || orderSnapshot.get("providerUid") !== user.uid || orderSnapshot.get("kind") !== providerType) {
@@ -573,7 +573,7 @@ module.exports = function createNexaDiagnosticProviderFunctions(dependencies) {
       const claimRef = db.collection("diagnosticResultClaims").doc(cleanText(initial.claimId, 100));
       const resultRef = db.collection("diagnosticResults").doc(cleanText(initial.resultId, 200));
       const [provider, orderSnapshot, claimSnapshot] = await Promise.all([providerRef.get(), orderRef.get(), claimRef.get()]);
-      if (!provider.exists || provider.get("type") !== providerType || provider.get("status") !== "verified" || provider.get("publiclyListed") !== true) {
+      if (!provider.exists || provider.get("type") !== providerType || provider.get("status") !== "verified") {
         throw new ApiError(403, "provider-no-longer-authorized", "Le centre n’est plus autorisé à transmettre des résultats.");
       }
       if (!orderSnapshot.exists || orderSnapshot.get("providerUid") !== user.uid || orderSnapshot.get("kind") !== providerType) {
@@ -604,7 +604,7 @@ module.exports = function createNexaDiagnosticProviderFunctions(dependencies) {
           throw new ApiError(409, "diagnostic-result-session-locked", "Cette session est déjà utilisée, annulée ou expirée.");
         }
         if (!freshClaim.exists || freshClaim.get("sessionId") !== sessionId || freshClaim.get("status") !== "OPEN") throw new ApiError(409, "diagnostic-result-claim-lost", "La session n’est plus active.");
-        if (!freshProvider.exists || freshProvider.get("type") !== providerType || freshProvider.get("status") !== "verified" || freshProvider.get("publiclyListed") !== true ||
+        if (!freshProvider.exists || freshProvider.get("type") !== providerType || freshProvider.get("status") !== "verified" ||
           !freshOrder.exists || freshOrderData.providerUid !== user.uid || freshOrderData.kind !== providerType || !["PAID", "FREE"].includes(String(freshOrderData.paymentStatus)) ||
           freshOrderData.settlementStatus !== "CONFIRMED" || !["EXAM_COMPLETED", "COMPLETED"].includes(String(freshOrderData.status))) {
           throw new ApiError(409, "diagnostic-order-changed", "Le centre ou la commande n’est plus autorisé à recevoir ce résultat.");
@@ -673,7 +673,7 @@ module.exports = function createNexaDiagnosticProviderFunctions(dependencies) {
         const [freshProvider, freshOrder, freshSession, freshClaim, freshResult, previousResult] = await Promise.all(reads);
         const freshOrderData = freshOrder.data() || {};
         const freshSessionData = freshSession.data() || {};
-        if (!freshProvider.exists || freshProvider.get("type") !== providerType || freshProvider.get("status") !== "verified" || freshProvider.get("publiclyListed") !== true ||
+        if (!freshProvider.exists || freshProvider.get("type") !== providerType || freshProvider.get("status") !== "verified" ||
           !freshOrder.exists || freshOrderData.providerUid !== user.uid || freshOrderData.kind !== providerType || !["PAID", "FREE"].includes(String(freshOrderData.paymentStatus)) ||
           freshOrderData.settlementStatus !== "CONFIRMED" || !["EXAM_COMPLETED", "COMPLETED"].includes(String(freshOrderData.status))) {
           throw new ApiError(409, "diagnostic-order-changed", "Le centre ou la commande a changé pendant l’analyse.");

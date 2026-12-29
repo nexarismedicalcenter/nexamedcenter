@@ -1,5 +1,9 @@
 # Cartographie de parité Smart Cut Health → NEXA
 
+## Publication des partenaires labo/imagerie
+
+Le dashboard indépendant permet à un admin de publier ou retirer du répertoire un partenaire laboratoire/imagerie déjà vérifié, avec motif fixe et audit avant/après. Le retrait empêche les nouvelles commandes publiques; un partenaire qui reste vérifié peut finir les commandes déjà affectées et transmettre leurs résultats. Cette tranche du code doit être publiée et vérifiée avant d’être considérée active en production.
+
 ## Remboursements partiels et retours pharmacie — 29 décembre 2026
 
 `nexaAdminPartialServiceRefunds` et les files pharmacie, laboratoire et imagerie permettent maintenant à un admin de rembourser une partie du prix du service au Wallet NEXA, ou de consigner un remboursement cash déjà remis avec son reçu et un motif obligatoire. Le backend vérifie le paiement, plafonne le cumul au prix du service, garde les frais de transaction hors remboursement, garde un historique idempotent et inclut les montants partiels dans les synthèses financières. Pour la pharmacie, un admin peut enregistrer la quantité retournée d’une commande terminée; le retour est conservé dans `pharmacyQuarantinedReturns` et les mouvements de stock, sans incrément de produit ni lot vendable. La console affiche aussi le registre paginé de quarantaine. Functions NEXA ciblées publiées sur `nexaris-1339d`; GitHub Pages a publié le commit `cac071f` dans l’exécution `52559767045` (succès). Les routes publiques renvoient `401` sans authentification; aucun paiement ni document de commande de production n’a été créé ou modifié pendant la vérification.

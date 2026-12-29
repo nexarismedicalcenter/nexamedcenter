@@ -7,6 +7,7 @@ const REGION = "us-east4";
 const PROVIDER_TYPES = new Set(["laboratory", "imaging"]);
 const PROFILE_FIELDS = new Set(["name", "address", "department", "commune", "publicPhone", "services", "openingHours"]);
 const EDIT_REASONS = new Set(["PARTNER_REQUEST", "VERIFIED_CORRECTION", "ADMIN_QUALITY_REVIEW"]);
+const LISTING_REASONS = new Set(["PARTNER_REQUEST", "ADMIN_QUALITY_REVIEW"]);
 
 function cleanText(value, maximum) {
   return typeof value === "string"
@@ -81,7 +82,7 @@ module.exports = function createNexaAdminDiagnosticCenterFunctions(dependencies)
       return fail(res, 405, "method-not-allowed", "Méthode non autorisée.");
     }
     if ((Number(req.get("Content-Length")) || 0) > 8_192 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 8_192)) {
-      return fail(res, 413, "request-too-large", "La fiche publique dépasse la taille autorisée.");
+      return fail(res, 413, "request-too-large", "La requête de gestion du centre dépasse la taille autorisée.");
     }
 
     try {
@@ -90,17 +91,59 @@ module.exports = function createNexaAdminDiagnosticCenterFunctions(dependencies)
       const administrators = new Set(String(process.env.NEXA_ADMIN_UIDS || "").split(",").map((value) => value.trim()).filter(Boolean));
       if (!administrators.size) throw new ApiError(503, "admin-access-not-configured", "L’accès administrateur NEXA n’est pas configuré.");
       if (!administrators.has(admin.uid)) throw new ApiError(403, "administrator-required", "Accès administrateur requis.");
-      await enforceUserRateLimit(admin.uid, "admin-diagnostic-center-profile-write", 20, 60_000);
+      await enforceUserRateLimit(admin.uid, "admin-diagnostic-center-write", 20, 60_000);
 
       const body = requestBody(req);
-      if (!body || Object.keys(body).some((key) => !["action", "providerUid", "profile", "profileRevision", "reason"].includes(key)) ||
-        body.action !== "UPDATE_PUBLIC_PROFILE") {
-        throw new ApiError(400, "invalid-diagnostic-center-action", "L’action de mise à jour de la fiche n’est pas valide.");
+      if (!body || typeof body.action !== "string") {
+        throw new ApiError(400, "invalid-diagnostic-center-action", "L’action de gestion du partenaire n’est pas valide.");
       }
       const providerUid = typeof body.providerUid === "string" ? body.providerUid.trim() : "";
-      const expectedProfileRevision = typeof body.profileRevision === "string" ? body.profileRevision : "";
       const reason = typeof body.reason === "string" ? body.reason : "";
       if (!/^[A-Za-z0-9:_-]{10,128}$/.test(providerUid)) throw new ApiError(400, "invalid-diagnostic-partner", "Le compte partenaire n’est pas valide.");
+
+      if (body.action === "SET_PUBLIC_LISTING") {
+        if (Object.keys(body).some((key) => !["action", "providerUid", "publiclyListed", "reason"].includes(key)) ||
+          typeof body.publiclyListed !== "boolean") {
+          throw new ApiError(400, "invalid-diagnostic-listing", "Le statut de publication demandé n’est pas valide.");
+        }
+        if (!LISTING_REASONS.has(reason)) throw new ApiError(400, "diagnostic-listing-reason-required", "Choisissez un motif autorisé pour modifier le répertoire.");
+        const providerRef = db.collection("providerProfiles").doc(providerUid);
+        const auditRef = db.collection("adminAuditLogs").doc();
+        const outcome = await db.runTransaction(async (transaction) => {
+          const snapshot = await transaction.get(providerRef);
+          if (!snapshot.exists || !PROVIDER_TYPES.has(String(snapshot.get("type") || ""))) {
+            throw new ApiError(404, "diagnostic-partner-not-found", "Ce compte n’est pas un partenaire de laboratoire ou d’imagerie.");
+          }
+          if (snapshot.get("status") !== "verified") {
+            throw new ApiError(409, "verified-diagnostic-provider-required", "Seul un partenaire vérifié peut être publié dans le répertoire.");
+          }
+          const previous = snapshot.get("publiclyListed") === true;
+          if (previous === body.publiclyListed) return { type: snapshot.get("type"), updated: false, publiclyListed: previous };
+          transaction.update(providerRef, {
+            publiclyListed: body.publiclyListed,
+            publicListingUpdatedAt: FieldValue.serverTimestamp(),
+            publicListingUpdatedBy: admin.uid,
+          });
+          transaction.create(auditRef, {
+            actorUid: admin.uid,
+            action: body.publiclyListed ? "diagnostic_partner_listed" : "diagnostic_partner_unlisted",
+            resource: "providerProfiles/" + providerUid,
+            providerType: snapshot.get("type"),
+            previousPubliclyListed: previous,
+            publiclyListed: body.publiclyListed,
+            reason,
+            createdAt: FieldValue.serverTimestamp(),
+          });
+          return { type: snapshot.get("type"), updated: true, publiclyListed: body.publiclyListed };
+        });
+        return res.status(200).json({ ok: true, providerUid, providerType: outcome.type, ...outcome });
+      }
+
+      if (body.action !== "UPDATE_PUBLIC_PROFILE" ||
+        Object.keys(body).some((key) => !["action", "providerUid", "profile", "profileRevision", "reason"].includes(key))) {
+        throw new ApiError(400, "invalid-diagnostic-center-action", "L’action de gestion du partenaire n’est pas valide.");
+      }
+      const expectedProfileRevision = typeof body.profileRevision === "string" ? body.profileRevision : "";
       if (!/^[a-f0-9]{64}$/.test(expectedProfileRevision)) throw new ApiError(400, "invalid-diagnostic-profile-revision", "Actualisez la fiche avant de l’enregistrer.");
       if (!EDIT_REASONS.has(reason)) throw new ApiError(400, "diagnostic-profile-reason-required", "Choisissez un motif autorisé pour cette correction.");
       const profile = normalizeProfile(body.profile, ApiError);
