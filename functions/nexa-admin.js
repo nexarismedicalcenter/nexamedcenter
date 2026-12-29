@@ -1948,9 +1948,21 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
     const toValue = typeof req.query?.to === "string" ? req.query.to : "";
     const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+    const bookingTypeFilter = cleanString(req.query?.bookingType, 48).toLowerCase();
+    const statusFilter = cleanString(req.query?.status, 48).toUpperCase();
+    const providerFilter = cleanNursingText(req.query?.provider, 120).toLocaleLowerCase("fr-HT");
     const period = parseNexaLocalDateRange(fromValue, toValue);
     if (!period) {
       throw new ApiError(400, "invalid-agenda-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
+    }
+    if (bookingTypeFilter && !["teleconsultation", "doctor_proposed_appointment", "home_visit"].includes(bookingTypeFilter)) {
+      throw new ApiError(400, "invalid-agenda-booking-type", "Le type de rendez-vous n’est pas valide.");
+    }
+    if (req.query?.status !== undefined && (typeof req.query.status !== "string" || req.query.status.length > 48 || (req.query.status && !/^[A-Z0-9_]+$/i.test(req.query.status)))) {
+      throw new ApiError(400, "invalid-agenda-status", "L’état recherché n’est pas valide.");
+    }
+    if (req.query?.provider !== undefined && (typeof req.query.provider !== "string" || req.query.provider.length > 120)) {
+      throw new ApiError(400, "invalid-agenda-provider", "La recherche du professionnel est trop longue.");
     }
     if (rawCursor && (!/^[A-Za-z0-9_-]{10,200}$/.test(rawCursor) || rawCursor.includes("/"))) {
       throw new ApiError(400, "invalid-agenda-cursor", "Le repère de pagination de l’agenda n’est pas valide.");
@@ -1998,7 +2010,11 @@ module.exports = function createNexaAdminFunctions(dependencies) {
           homeVisitMissionStatus: cleanString(source.homeVisitMissionStatus, 48),
         } : {}),
       };
-    });
+    }).filter((appointment) =>
+      (!bookingTypeFilter || appointment.bookingType === bookingTypeFilter) &&
+      (!statusFilter || appointment.status.toUpperCase() === statusFilter) &&
+      (!providerFilter || appointment.providerName.toLocaleLowerCase("fr-HT").includes(providerFilter))
+    );
     await db.collection("adminAuditLogs").doc().create({
       actorUid: admin.uid,
       action: "admin_agenda_listed",
@@ -2006,11 +2022,15 @@ module.exports = function createNexaAdminFunctions(dependencies) {
       periodTo: period.toDate,
       timeZone: period.timeZone,
       resultCount: appointments.length,
+      scannedCount: page.length,
+      bookingType: bookingTypeFilter || null,
+      status: statusFilter || null,
+      providerFilterUsed: Boolean(providerFilter),
       cursorUsed: Boolean(rawCursor),
       createdAt: FieldValue.serverTimestamp(),
     });
     res.set("Cache-Control", "no-store, max-age=0");
-    return res.status(200).json({ ok: true, appointments, nextCursor: hasMore && page.length ? page[page.length - 1].id : null });
+    return res.status(200).json({ ok: true, appointments, scannedAppointments: page.length, nextCursor: hasMore && page.length ? page[page.length - 1].id : null });
   });
 
   const nexaAdminPayments = requestHandler({ methods: ["GET"], action: "admin-payment-list", limit: 30 }, async (req, res, admin) => {
