@@ -46,6 +46,14 @@
 .nexa-catalog-cart__footer p { margin: 0; color: #315d57; font-size: .8rem; line-height: 1.6; }
 .nexa-catalog-cart__footer strong { color: #0f493f; }
 .nexa-catalog-cart__footer small { color: #526b63; }
+.nexa-pharmacy-promotion-code { display: grid; gap: .35rem; max-width: 460px; margin: 0 0 .65rem; color: #315d57; font-size: .78rem; font-weight: 750; }
+.nexa-pharmacy-promotion-code input { box-sizing: border-box; width: 100%; min-height: 42px; padding: .55rem .65rem; border: 1px solid #cadbd4; border-radius: 8px; color: #203a36; background: #fff; font: inherit; font-weight: 500; text-transform: uppercase; }
+.nexa-pharmacy-promotion-code input:focus-visible { outline: 3px solid #78b9a4; outline-offset: 2px; }
+.nexa-pharmacy-promotion-code small { color: #526b63; font-size: .72rem; font-weight: 400; line-height: 1.45; }
+.nexa-pharmacy-promotion-summary { margin: .35rem 0 .7rem; color: #526b63; font-size: .76rem; line-height: 1.45; }
+.health-medicine-promotion-price { display: grid; justify-items: start; gap: .15rem; }
+.health-medicine-promotion-price__base { color: #77817a; font-size: .78rem; text-decoration: line-through; }
+.health-medicine-promotion-price small { color: #28734e; font-size: .68rem; font-weight: 700; }
 .nexa-catalog-checkout { width: min(560px,calc(100% - 24px)); max-height: min(90vh,760px); padding: 0; border: 0; border-radius: 16px; color: #203a36; background: #fff; box-shadow: 0 20px 80px rgba(10,38,33,.28); }
 .nexa-catalog-checkout::backdrop { background: rgba(9,32,29,.58); }
 .nexa-catalog-checkout__inner { position: relative; display: grid; gap: .7rem; padding: clamp(1.2rem,4vw,2rem); }

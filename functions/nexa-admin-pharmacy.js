@@ -382,6 +382,121 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
+  const nexaAdminPharmacyPromotions = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (!["GET", "POST"].includes(req.method)) { res.set("Allow", "GET, POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    if (req.method === "POST" && ((Number(req.get("Content-Length")) || 0) > 16_384 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 16_384))) {
+      return fail(res, 413, "request-too-large", "La promotion dépasse la taille autorisée.");
+    }
+    try {
+      const admin = await requireNexaPharmacyAdmin(req, req.method === "GET" ? "admin-pharmacy-promotions-read" : "admin-pharmacy-promotions-write", req.method === "GET" ? 30 : 10);
+      res.set("Cache-Control", "no-store, max-age=0");
+      const collection = db.collection("pharmacyProducts");
+      if (req.method === "GET") {
+        const cursor = clean(req.query?.cursor, 200);
+        if (req.query?.cursor !== undefined && !/^[A-Za-z0-9_-]{10,200}$/.test(cursor)) throw new ApiError(400, "invalid-promotion-cursor", "Le repère des produits n’est pas valide.");
+        let query = collection.where("publicationStatus", "==", "PUBLISHED").orderBy(FieldPath.documentId(), "asc");
+        if (cursor) {
+          const cursorSnapshot = await collection.doc(cursor).get();
+          if (!cursorSnapshot.exists || cursorSnapshot.get("publicationStatus") !== "PUBLISHED") throw new ApiError(400, "invalid-promotion-cursor", "Le repère ne correspond pas à un produit publié.");
+          query = query.startAfter(cursorSnapshot);
+        }
+        const snapshot = await query.limit(51).get();
+        const hasMore = snapshot.docs.length > 50;
+        const page = snapshot.docs.slice(0, 50);
+        const products = page.map((document) => {
+          const data = document.data() || {};
+          const raw = data.promotion && typeof data.promotion === "object" && !Array.isArray(data.promotion) ? data.promotion : {};
+          const exclusions = Array.isArray(raw.exclusions) ? raw.exclusions.slice(0, 20).map((value) => clean(value, 80)).filter(Boolean) : [];
+          return {
+            id: document.id, name: clean(data.name, 180), dosage: clean(data.dosage, 120),
+            dci: clean(data.dci, 180), price: Number.isSafeInteger(data.price) && data.price > 0 ? data.price : 0,
+            promotion: raw.type === "FIXED" || raw.type === "PERCENT" ? {
+              type: raw.type,
+              amount: Number(raw.amount),
+              code: clean(raw.code, 32).toUpperCase(),
+              startDate: clean(raw.startDate, 10), endDate: clean(raw.endDate, 10),
+              quantityLimit: Number.isSafeInteger(raw.quantityLimit) ? raw.quantityLimit : null,
+              exclusions,
+            } : null,
+          };
+        });
+        await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "pharmacy_promotions_listed", productCount: products.length, hasMore, createdAt: FieldValue.serverTimestamp() });
+        return res.status(200).json({ ok: true, products, hasMore, nextCursor: hasMore && page.length ? page[page.length - 1].id : null });
+      }
+
+      const body = getBody(req);
+      const action = clean(body?.action, 20).toUpperCase();
+      const validIds = Array.isArray(body?.productIds) ? [...new Set(body.productIds.map((value) => clean(value, 200)))] : [];
+      if (!body || !["SAVE", "CLEAR"].includes(action) || validIds.length < 1 || validIds.length > 100 || validIds.some((id) => !/^[A-Za-z0-9_-]{10,200}$/.test(id)) ||
+        Object.keys(body).some((key) => !["action", "productIds", "type", "amount", "code", "startDate", "endDate", "quantityLimit", "exclusions"].includes(key))) {
+        throw new ApiError(400, "invalid-pharmacy-promotion", "Sélectionnez de 1 à 100 produits publiés et vérifiez les paramètres de la promotion.");
+      }
+      let promotion = null;
+      if (action === "SAVE") {
+        const type = clean(body.type, 20).toUpperCase();
+        const amount = Number(body.amount);
+        const code = clean(body.code, 32).toUpperCase();
+        const startDate = clean(body.startDate, 10);
+        const endDate = clean(body.endDate, 10);
+        const quantityLimit = body.quantityLimit === "" || body.quantityLimit === null || body.quantityLimit === undefined ? null : Number(body.quantityLimit);
+        const exclusions = Array.isArray(body.exclusions) ? [...new Set(body.exclusions.map((value) => clean(value, 80).toLocaleLowerCase("fr")))].filter(Boolean) : [];
+        const validDate = (value) => {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+          const [year, month, day] = value.split("-").map(Number);
+          const date = new Date(Date.UTC(year, month - 1, day));
+          return year >= 2024 && year <= 2100 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+        };
+        const dayCount = validDate(startDate) && validDate(endDate)
+          ? (Date.parse(endDate + "T00:00:00Z") - Date.parse(startDate + "T00:00:00Z")) / 86_400_000 + 1
+          : 0;
+        if (!["FIXED", "PERCENT"].includes(type) || !Number.isFinite(amount) || amount <= 0 ||
+          (type === "FIXED" && !Number.isSafeInteger(amount)) || (type === "PERCENT" && (amount >= 100 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-7)) ||
+          (code && !/^[A-Z0-9][A-Z0-9_-]{0,31}$/.test(code)) || !validDate(startDate) || !validDate(endDate) || dayCount < 1 || dayCount > 3_650 ||
+          (quantityLimit !== null && (!Number.isSafeInteger(quantityLimit) || quantityLimit < 1 || quantityLimit > 1_000)) || exclusions.length > 20 || exclusions.some((value) => value.length > 80)) {
+          throw new ApiError(400, "invalid-pharmacy-promotion", "Indiquez une remise valide, une période inclusive, un code valide et une limite de quantité autorisée.");
+        }
+        promotion = { type, amount, code, startDate, endDate, quantityLimit, exclusions };
+      } else if (Object.keys(body).sort().join(",") !== "action,productIds") {
+        throw new ApiError(400, "invalid-pharmacy-promotion", "La demande de retrait de promotion contient des champs non autorisés.");
+      }
+
+      const refs = validIds.map((id) => collection.doc(id));
+      const auditRef = db.collection("adminAuditLogs").doc();
+      await db.runTransaction(async (transaction) => {
+        const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
+        for (const snapshot of snapshots) {
+          if (!snapshot.exists || snapshot.get("publicationStatus") !== "PUBLISHED") throw new ApiError(409, "promotion-product-unavailable", "Chaque produit sélectionné doit rester publié avant l’enregistrement.");
+          if (promotion) {
+            const basePrice = Number(snapshot.get("price"));
+            const salePrice = promotion.type === "FIXED" ? promotion.amount : Math.round(basePrice * (100 - promotion.amount) / 100);
+            if (!Number.isSafeInteger(basePrice) || basePrice < 1 || !Number.isSafeInteger(salePrice) || salePrice < 1 || salePrice >= basePrice) {
+              throw new ApiError(409, "promotion-price-invalid", `La remise doit rester sous le prix courant de « ${clean(snapshot.get("name"), 100) || "ce produit"} ».`);
+            }
+          }
+        }
+        const now = FieldValue.serverTimestamp();
+        if (promotion) {
+          for (const ref of refs) transaction.set(ref, { promotion: { ...promotion, updatedByUid: admin.uid, updatedAt: now }, updatedAt: now }, { merge: true });
+        } else {
+          for (const ref of refs) transaction.set(ref, { promotion: FieldValue.delete(), updatedByUid: admin.uid, updatedAt: now }, { merge: true });
+        }
+        transaction.create(auditRef, {
+          actorUid: admin.uid, action: promotion ? "pharmacy_promotion_saved" : "pharmacy_promotion_cleared",
+          productCount: refs.length, ...(promotion ? { discountType: promotion.type, startDate: promotion.startDate, endDate: promotion.endDate,
+            hasCode: Boolean(promotion.code), quantityLimit: promotion.quantityLimit, exclusionCount: promotion.exclusions.length } : {}),
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      });
+      return res.status(200).json({ ok: true, action, productCount: refs.length, promotion });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA admin pharmacy promotions failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-pharmacy-promotions-unavailable", "Les promotions pharmacie ne sont pas accessibles.");
+    }
+  });
+
   const nexaAdminPharmacyReferences = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
     if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
     if (req.method === "OPTIONS") return res.status(204).end();
@@ -1491,5 +1606,5 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
-  return { nexaAdminPharmacyProducts, nexaAdminPharmacyReferences, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
+  return { nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
 };

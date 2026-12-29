@@ -51,6 +51,36 @@ function validDateOnly(value) {
   return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
 }
 
+function activeProductPromotion(product, productId, basePrice, now = Date.now()) {
+  const raw = product?.promotion && typeof product.promotion === "object" && !Array.isArray(product.promotion) ? product.promotion : null;
+  if (!raw || !["FIXED", "PERCENT"].includes(String(raw.type || "").toUpperCase()) ||
+    !validDateOnly(String(raw.startDate || "")) || !validDateOnly(String(raw.endDate || ""))) return null;
+  const today = localCalendarDate(now);
+  if (today < raw.startDate || today > raw.endDate) return null;
+  const exclusions = Array.isArray(raw.exclusions) ? raw.exclusions.slice(0, 20).map((value) => normalized(value)).filter(Boolean) : [];
+  const searchable = normalized([
+    productId, product.name, product.dci, product.dosage, product.route, product.pharmaceuticalForm,
+    product.manufacturer, product.regulatoryCategory, product.category, product.subcategory,
+    product.therapeuticClass, product.internalSku, product.gtin,
+    ...(Array.isArray(product.tags) ? product.tags.slice(0, 50) : []),
+  ].join(" "));
+  if (exclusions.some((term) => searchable.includes(term))) return null;
+  const type = String(raw.type).toUpperCase();
+  const amount = Number(raw.amount);
+  const code = clean(raw.code, 32).toUpperCase();
+  if (!Number.isFinite(amount) || amount <= 0 ||
+    (type === "FIXED" && !Number.isSafeInteger(amount)) ||
+    (type === "PERCENT" && (amount >= 100 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-7)) ||
+    (code && !/^[A-Z0-9][A-Z0-9_-]{0,31}$/.test(code)) || raw.startDate > raw.endDate) return null;
+  const unitPrice = type === "FIXED" ? amount : Math.round(Number(basePrice) * (100 - amount) / 100);
+  if (!Number.isSafeInteger(basePrice) || basePrice < 1 || !Number.isSafeInteger(unitPrice) || unitPrice < 1 || unitPrice >= basePrice) return null;
+  const quantityLimit = Number.isSafeInteger(raw.quantityLimit) && raw.quantityLimit > 0 ? raw.quantityLimit : null;
+  return {
+    type, amount, unitPrice, code, quantityLimit,
+    startDate: raw.startDate, endDate: raw.endDate,
+  };
+}
+
 function lotExpiryMillis(value) {
   if (typeof value !== "string") return null;
   const text = value.trim();
@@ -284,6 +314,7 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
           name: clean(data.name, 180), dci: clean(data.dci, 180), dosage: clean(data.dosage, 120), route: clean(data.route, 120), pharmaceuticalForm: clean(data.pharmaceuticalForm, 100),
           description: clean(data.publicDescription, 700), manufacturer: clean(data.manufacturer, 120),
           price: Number.isSafeInteger(price) && price > 0 ? price : 0, stock: Math.max(0, stock), prescriptionRequired: data.prescriptionRequired === true || data.regulatoryCategory !== "OTC",
+          promotion: activeProductPromotion(data, doc.id, Number.isSafeInteger(price) ? price : 0),
           deliveryMode: ["delivery", "both"].includes(String(data.deliveryMode)) ? data.deliveryMode : "pickup",
           coldChainRequired: data.coldChainRequired === true,
           deliveryZones: Array.isArray(data.deliveryZones) ? data.deliveryZones.slice(0, 30).flatMap((zone) => {
@@ -567,6 +598,8 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(pharmacyUid) || pharmacyUid === user.uid) throw new ApiError(400, "invalid-pharmacy", "Choisissez une pharmacie publiée dans le catalogue NEXA.");
       const prescriptionId = clean(input.prescriptionId, 200);
       if (prescriptionId && !/^[A-Za-z0-9_-]{10,200}$/.test(prescriptionId)) throw new ApiError(400, "invalid-prescription", "La référence d’ordonnance n’est pas valide.");
+      const promotionCode = clean(input.promotionCode, 32).toUpperCase();
+      if (promotionCode && !/^[A-Z0-9][A-Z0-9_-]{0,31}$/.test(promotionCode)) throw new ApiError(400, "invalid-promotion-code", "Le code promotionnel n’est pas valide.");
       const requestId = clean(input.orderRequestId, 64);
       if (!REQUEST_ID_PATTERN.test(requestId)) throw new ApiError(400, "invalid-order-request-id", "Rechargez le catalogue avant de préparer cette commande.");
 
@@ -583,7 +616,7 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
       const eventRef = db.collection("nexaOrderEvents").doc();
       const movementRefs = items.map((_, index) => db.collection("pharmacyStockMovements").doc(`${orderRef.id}__reservation__${index}`));
       const holdExpiresAt = Date.now() + HOLD_MINUTES * 60_000;
-      const fingerprint = createHash("sha256").update(JSON.stringify({ pharmacyUid, items, prescriptionId, deliveryMethod, deliveryAddress })).digest("hex");
+      const fingerprint = createHash("sha256").update(JSON.stringify({ pharmacyUid, items, prescriptionId, deliveryMethod, deliveryAddress, promotionCode })).digest("hex");
       const feePolicy = await getTransactionFeePolicy("pharmacy");
 
       const result = await db.runTransaction(async (transaction) => {
@@ -613,6 +646,8 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
         let subtotal = 0;
         let deliveryFee = 0;
         let requiresPrescription = false;
+        let promotionSavings = 0;
+        let promotionCodeMatched = false;
         const orderLines = [];
         const stockUpdates = [];
 
@@ -627,9 +662,17 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
           catch { throw new ApiError(409, "insufficient-stock", `Le stock de « ${clean(product.name, 100) || "ce produit"} » vient de changer. Actualisez le panier.`); }
           const price = Number(product.price);
           if (!Number.isSafeInteger(price) || price < 1) throw new ApiError(409, "product-price-invalid", "Le prix d’un produit du panier doit être corrigé par la pharmacie.");
-          const lineTotal = price * requested.quantity;
+          const promotion = activeProductPromotion(product, requested.productId, price);
+          const codeApplied = Boolean(promotion?.code && promotion.code === promotionCode);
+          if (codeApplied) promotionCodeMatched = true;
+          const promotionApplies = Boolean(promotion && (!promotion.code || codeApplied));
+          const promotionQuantity = promotionApplies ? Math.min(requested.quantity, promotion.quantityLimit || requested.quantity) : 0;
+          const promotionUnitPrice = promotionApplies ? promotion.unitPrice : price;
+          const linePromotionSavings = promotionApplies ? (price - promotionUnitPrice) * promotionQuantity : 0;
+          const lineTotal = promotionUnitPrice * promotionQuantity + price * (requested.quantity - promotionQuantity);
+          promotionSavings += linePromotionSavings;
           subtotal += lineTotal;
-          if (!Number.isSafeInteger(subtotal) || subtotal > 10_000_000) throw new ApiError(400, "order-total-invalid", "Le total de la commande dépasse la limite autorisée.");
+          if (!Number.isSafeInteger(subtotal) || subtotal > 10_000_000 || !Number.isSafeInteger(promotionSavings)) throw new ApiError(400, "order-total-invalid", "Le total de la commande dépasse la limite autorisée.");
 
           if (deliveryMethod === "delivery") {
             const productMode = product.deliveryMode === "delivery" || product.deliveryMode === "both" ? product.deliveryMode : "pickup";
@@ -658,10 +701,13 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
             productId: requested.productId, name: clean(product.name, 180), dci: clean(product.dci, 180), dosage: clean(product.dosage, 120), route: clean(product.route, 120),
             pharmaceuticalForm: clean(product.pharmaceuticalForm, 100), quantity: requested.quantity, reservedLots: reservation.allocations,
             unitPrice: price, price, lineTotal, prescriptionRequired: required, ...(prescriptionLineId ? { prescriptionLineId } : {}),
+            ...(promotionApplies ? { promotionType: promotion.type, promotionAmount: promotion.amount, promotionUnitPrice, promotionQuantity,
+              promotionSavings: linePromotionSavings, ...(codeApplied ? { promotionCode } : {}) } : {}),
           };
           orderLines.push(line);
           stockUpdates.push({ index, productRef: productRefs[index], ...reservation });
         }
+        if (promotionCode && !promotionCodeMatched) throw new ApiError(409, "promotion-code-invalid", "Ce code n’est pas actif pour les produits de cette commande.");
         if (requiresPrescription && !prescriptionId) throw new ApiError(403, "valid-prescription-required", "Sélectionnez une ordonnance NEXA validée avant de commander ces médicaments.");
         if (!requiresPrescription && prescriptionId) throw new ApiError(400, "unexpected-prescription", "Retirez l’ordonnance ou choisissez un produit qui la requiert.");
         if (subtotal < 1) throw new ApiError(400, "order-total-invalid", "Le total de la commande n’est pas valide.");
@@ -675,7 +721,8 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
         transaction.create(orderRef, {
           kind: "pharmacy", workflowVersion: "pharmacy-commerce-v1", orderNumber,
           patientUid: user.uid, patientNumber: patientSnapshot.get("patientNumber"), providerUid: pharmacyUid, providerType: "pharmacy", providerName,
-          items: orderLines, ...(prescriptionId ? { prescriptionId } : {}), subtotal, deliveryFee, deliveryMethod, ...(deliveryAddress ? { deliveryAddress } : {}), amount,
+          items: orderLines, ...(prescriptionId ? { prescriptionId } : {}), ...(promotionCodeMatched ? { promotionCode } : {}),
+          subtotal, ...(promotionSavings > 0 ? { promotionSavings } : {}), deliveryFee, deliveryMethod, ...(deliveryAddress ? { deliveryAddress } : {}), amount,
           transactionFee: amounts.feeAmount, transactionFeeRateBps: amounts.feeRateBps, transactionFeeRecipient: "NEXARIS", totalAmount: amounts.totalAmount,
           currency: "HTG", paymentMethod: "MONCASH", paymentStatus: "PENDING", status: "PENDING_PAYMENT", settlementStatus: "PENDING",
           holdExpiresAt, moncashPaymentRef: paymentRef, createdAt: now, updatedAt: now,
@@ -693,7 +740,8 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
         transaction.create(eventRef, { orderId: orderRef.id, fromStatus: null, toStatus: "PENDING_PAYMENT", action: "PHARMACY_ORDER_CREATED", actorUid: user.uid, createdAt: now });
         transaction.create(auditRef, { actorUid: user.uid, action: "pharmacy_order_created", resource: orderRef.path, createdAt: now });
         const response = {
-          orderId: orderRef.id, orderNumber, providerName, providerUid: pharmacyUid, subtotal, deliveryFee, amount, transactionFee: amounts.feeAmount,
+          orderId: orderRef.id, orderNumber, providerName, providerUid: pharmacyUid, subtotal, ...(promotionSavings > 0 ? { promotionSavings } : {}),
+          ...(promotionCodeMatched ? { promotionCodeApplied: true } : {}), deliveryFee, amount, transactionFee: amounts.feeAmount,
           totalAmount: amounts.totalAmount, transactionFeeRateBps: amounts.feeRateBps, feeRecipient: "NEXARIS", currency: "HTG",
           paymentRequired: true, paymentRef, holdExpiresAt,
         };

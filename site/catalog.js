@@ -60,6 +60,8 @@ const pharmacyCartPanel = document.querySelector("#pharmacy-cart-panel");
 const pharmacyCartCount = document.querySelector("#pharmacy-cart-count");
 const pharmacyCartItems = document.querySelector("#pharmacy-cart-items");
 const pharmacyCartSubtotal = document.querySelector("#pharmacy-cart-subtotal");
+const pharmacyPromotionCodeInput = document.querySelector("#pharmacy-promotion-code");
+const pharmacyPromotionSummary = document.querySelector("#pharmacy-promotion-summary");
 const pharmacyCartCheckout = document.querySelector("#pharmacy-cart-checkout");
 const pharmacyCheckoutDialog = document.querySelector("#pharmacy-checkout-dialog");
 const pharmacyCheckoutClose = document.querySelector("#pharmacy-checkout-close");
@@ -120,6 +122,7 @@ const PHARMACY_CART_STORAGE_KEY = "nexa-pharmacy-cart-v1";
 const PHARMACY_REQUEST_STORAGE_KEY = "nexa-pharmacy-order-request-id-v1";
 let diagnosticCart = [];
 let pharmacyCart = [];
+let pharmacyPromotionCode = "";
 let availableDiagnosticOffers = [];
 let diagnosticOffersCursor = "";
 let diagnosticOffersHasMore = false;
@@ -258,14 +261,24 @@ function renderPharmacyCart() {
   pharmacyCartPanel.hidden = pharmacyCart.length === 0;
   const count = pharmacyCart.reduce((sum, item) => sum + item.quantity, 0);
   pharmacyCartCount.textContent = `${count} produit${count === 1 ? "" : "s"} · ${pharmacyCart[0]?.pharmacyName || ""}`;
-  pharmacyCartSubtotal.textContent = formatMoney(pharmacyCart.reduce((sum, item) => sum + (Number.isSafeInteger(item.price) ? item.price * item.quantity : 0), 0));
+  const pricing = pharmacyCart.map((item) => pharmacyLinePricing(item, pharmacyPromotionCode));
+  const subtotal = pricing.reduce((sum, row) => sum + row.total, 0);
+  const savings = pricing.reduce((sum, row) => sum + row.savings, 0);
+  pharmacyCartSubtotal.textContent = formatMoney(subtotal);
+  pharmacyPromotionSummary.textContent = savings > 0
+    ? `Économie provisoire : ${formatMoney(savings)}. Le prix définitif sera validé côté NEXA.`
+    : "Les promotions applicables seront calculées au moment de confirmer la commande.";
   pharmacyCartItems.replaceChildren();
-  pharmacyCart.forEach((item) => {
+  pharmacyCart.forEach((item, index) => {
+    const rowPrice = pricing[index];
     const row = element("li", "nexa-catalog-cart__item nexa-pharmacy-cart-item");
     const description = element("div");
+    const unitSummary = rowPrice.discountedQuantity
+      ? `${rowPrice.discountedQuantity} à ${formatMoney(rowPrice.discountedUnitPrice)}${rowPrice.discountedQuantity < item.quantity ? `, reste à ${formatMoney(item.price)}` : ""}`
+      : `${formatMoney(item.price)} l’unité`;
     description.append(
       element("strong", "", item.name || "Médicament"),
-      element("span", "", `${item.pharmacyName || "Pharmacie NEXA"} · ${formatMoney(item.price)} l’unité · ${formatMoney(item.price * item.quantity)}`),
+      element("span", "", `${item.pharmacyName || "Pharmacie NEXA"} · ${unitSummary} · ${formatMoney(rowPrice.total)}`),
       element("span", "", [item.dci, item.dosage, item.route, item.pharmaceuticalForm].filter(Boolean).join(" · ")),
     );
     const controls = element("div", "nexa-pharmacy-cart-item__controls");
@@ -287,6 +300,17 @@ function renderPharmacyCart() {
     row.append(description, controls);
     pharmacyCartItems.append(row);
   });
+}
+
+function pharmacyLinePricing(item, code = "") {
+  const basePrice = Number.isSafeInteger(item.price) && item.price > 0 ? item.price : 0;
+  const promotion = item.promotion && typeof item.promotion === "object" ? item.promotion : null;
+  const enteredCode = String(code || "").trim().toUpperCase();
+  const eligible = promotion && (!promotion.code || promotion.code === enteredCode) && Number.isSafeInteger(promotion.unitPrice) && promotion.unitPrice > 0 && promotion.unitPrice < basePrice;
+  const discountedQuantity = eligible ? Math.min(item.quantity, Number.isSafeInteger(promotion.quantityLimit) && promotion.quantityLimit > 0 ? promotion.quantityLimit : item.quantity) : 0;
+  const discountedUnitPrice = eligible ? promotion.unitPrice : basePrice;
+  const savings = eligible ? (basePrice - discountedUnitPrice) * discountedQuantity : 0;
+  return { discountedQuantity, discountedUnitPrice, savings, total: basePrice * item.quantity - savings };
 }
 
 function updatePharmacyQuantity(productId, quantity) {
@@ -371,6 +395,7 @@ function addPharmacyProduct(product) {
       id: product.id, providerUid: product.providerUid, pharmacyName: product.pharmacyName, name: product.name,
       dci: product.dci, dosage: product.dosage, route: product.route, pharmaceuticalForm: product.pharmaceuticalForm,
       price: product.price, stock: product.stock, quantity: 1, requiresPrescription: product.prescriptionRequired === true,
+      promotion: product.promotion && typeof product.promotion === "object" ? product.promotion : null,
       deliveryMode: product.deliveryMode, deliveryZones: product.deliveryZones, coldChainRequired: product.coldChainRequired === true,
     });
   }
@@ -507,16 +532,20 @@ async function createPharmacyOrder() {
       deliveryMethod,
       ...(deliveryAddress ? { deliveryAddress } : {}),
       ...(prescriptionId ? { prescriptionId } : {}),
+      ...(pharmacyPromotionCode ? { promotionCode: pharmacyPromotionCode } : {}),
       orderRequestId: activePharmacyRequestId || window.crypto.randomUUID(),
     });
     pharmacyCart = [];
+    pharmacyPromotionCode = "";
+    pharmacyPromotionCodeInput.value = "";
     persistPharmacyCart();
     resetPharmacyRequestId();
     renderPharmacyCart();
     updatePharmacyDeliveryForm();
     pharmacyCheckoutCreate.hidden = true;
     const deliverySummary = Number(result.deliveryFee) > 0 ? ` · livraison : ${formatMoney(result.deliveryFee)}` : "";
-    pharmacyCheckoutStatus.textContent = `Commande ${result.orderNumber} créée. Produits : ${formatMoney(result.subtotal)}${deliverySummary} · frais de transaction : ${formatMoney(result.transactionFee)} · total à payer : ${formatMoney(result.totalAmount)}. Les frais ne sont pas remboursables.`;
+    const promotionSummary = Number(result.promotionSavings) > 0 ? ` · réduction : ${formatMoney(result.promotionSavings)}` : "";
+    pharmacyCheckoutStatus.textContent = `Commande ${result.orderNumber} créée. Produits : ${formatMoney(result.subtotal)}${promotionSummary}${deliverySummary} · frais de transaction : ${formatMoney(result.transactionFee)} · total à payer : ${formatMoney(result.totalAmount)}. Les frais ne sont pas remboursables.`;
     const openOrders = element("a", "nexa-catalog-card__action", "Choisir Wallet ou MonCash");
     openOrders.href = "./espace-patient.html#commandes";
     pharmacyCheckoutStatus.after(openOrders);
@@ -1167,7 +1196,17 @@ function renderPharmacyProduct(product) {
     details.append(element("p", "nexa-catalog-offer__provider", `Livraison disponible dans ${product.deliveryZones.length} zone${product.deliveryZones.length === 1 ? "" : "s"}`));
   }
   const footer = element("div", "health-medicine-footer");
-  footer.append(element("strong", "price", formatMoney(product.price)));
+  const displayedPrice = product.promotion && Number.isSafeInteger(product.promotion.unitPrice) ? product.promotion.unitPrice : product.price;
+  const price = element("div", product.promotion ? "health-medicine-promotion-price" : "", "");
+  if (product.promotion) {
+    price.append(element("span", "health-medicine-promotion-price__base", formatMoney(product.price)));
+    price.append(element("strong", "price", formatMoney(displayedPrice)));
+    const promoText = product.promotion.code ? `Code ${product.promotion.code}` : "Prix promotionnel";
+    price.append(element("small", "", `${promoText}${product.promotion.quantityLimit ? ` · ${product.promotion.quantityLimit} unité(s)` : ""}`));
+  } else {
+    price.append(element("strong", "price", formatMoney(product.price)));
+  }
+  footer.append(price);
   const cartItem = pharmacyCart.find((item) => item.id === product.id);
   const actions = element("div", "health-card-actions");
   const detailsButton = element("button", "health-btn secondary", "Détails");
@@ -1509,6 +1548,11 @@ renderPharmacyCart();
 pharmacyCartCheckout.addEventListener("click", () => { void openPharmacyCheckout(); });
 pharmacyCheckoutCreate.addEventListener("click", () => { void createPharmacyOrder(); });
 pharmacyCheckoutPrescription.addEventListener("change", resetPharmacyRequestId);
+pharmacyPromotionCodeInput.addEventListener("input", () => {
+  pharmacyPromotionCode = pharmacyPromotionCodeInput.value.trim().toUpperCase();
+  resetPharmacyRequestId();
+  renderPharmacyCart();
+});
 pharmacyDeliveryMethod.addEventListener("change", () => { updatePharmacyDeliveryForm(); resetPharmacyRequestId(); });
 pharmacyDeliveryZone.addEventListener("change", () => { updatePharmacyDeliveryForm(); resetPharmacyRequestId(); });
 [pharmacyDeliveryRecipient, pharmacyDeliveryPhone, pharmacyDeliveryAddress, pharmacyDeliveryInstructions].forEach((field) => field.addEventListener("input", resetPharmacyRequestId));

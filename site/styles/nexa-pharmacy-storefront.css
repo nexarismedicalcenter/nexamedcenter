@@ -2229,6 +2229,9 @@ html.nexa-pharma-route .nexa-catalog { min-height: 0; color: var(--pharmacy-ink)
 .sc-pharmacy-page .health-medicine-details p { margin: .35rem 0 0; color: var(--pharmacy-muted); font-size: .75rem; line-height: 1.5; }
 .sc-pharmacy-page .health-medicine-footer { display: grid; gap: 11px; margin-top: auto; }
 .sc-pharmacy-page .health-medicine-footer > .price { color: #263020; font-size: 1.1rem; font-weight: 780; }
+.sc-pharmacy-page .health-medicine-promotion-price > .price { color: #263020; font-size: 1.1rem; font-weight: 780; }
+.sc-pharmacy-page .health-medicine-promotion-price__base { color: #77817a; font-size: .78rem; text-decoration: line-through; }
+.sc-pharmacy-page .health-medicine-promotion-price small { color: #28734e; font-size: .68rem; font-weight: 700; }
 .sc-pharmacy-page .health-card-actions { display: grid; grid-template-columns: .72fr 1.28fr; gap: 7px; margin: 0; }
 .sc-pharmacy-page .health-btn { display: inline-flex; min-width: 0; min-height: 41px; align-items: center; justify-content: center; padding: .55rem; border: 1px solid transparent; border-radius: 10px; font: inherit; font-size: .73rem; font-weight: 700; cursor: pointer; }
 .sc-pharmacy-page .health-btn.primary { color: #fff; background: var(--pharmacy-green); }
