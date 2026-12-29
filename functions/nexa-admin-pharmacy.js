@@ -3,6 +3,7 @@
 const { onRequest } = require("firebase-functions/v2/https");
 const { FieldPath } = require("firebase-admin/firestore");
 const { createHash } = require("node:crypto");
+const { parseNexaLocalDateRange } = require("./nexa-admin-date");
 
 const REGION = "us-east4";
 const ORDER_PAGE_SIZE = 25;
@@ -1049,20 +1050,29 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       const admin = await requireNexaPharmacyAdmin(req, "admin-pharmacy-report", 20);
       const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
       const toValue = typeof req.query?.to === "string" ? req.query.to : "";
-      const isoUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-      const fromMs = Date.parse(fromValue);
-      const toMs = Date.parse(toValue);
-      const maxRangeMs = 31 * 24 * 60 * 60 * 1000;
-      if (!isoUtc.test(fromValue) || !isoUtc.test(toValue) || !Number.isFinite(fromMs) || !Number.isFinite(toMs) ||
-        toMs <= fromMs || toMs - fromMs > maxRangeMs) {
-        throw new ApiError(400, "invalid-pharmacy-report-period", "Choisissez une période valide de 31 jours maximum.");
+      let period = parseNexaLocalDateRange(fromValue, toValue);
+      const legacyIsoUtc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+      const legacyFromMs = Date.parse(fromValue);
+      const legacyToMs = Date.parse(toValue);
+      if (!period && legacyIsoUtc.test(fromValue) && legacyIsoUtc.test(toValue) &&
+        Number.isFinite(legacyFromMs) && Number.isFinite(legacyToMs) && legacyToMs > legacyFromMs &&
+        legacyToMs - legacyFromMs <= 31 * 24 * 60 * 60 * 1_000) {
+        period = {
+          from: fromValue,
+          to: toValue,
+          fromDate: new Date(legacyFromMs),
+          toDate: new Date(legacyToMs),
+          toExclusiveDate: new Date(legacyToMs + 1),
+          timeZone: "UTC",
+        };
       }
+      if (!period) throw new ApiError(400, "invalid-pharmacy-report-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
 
       res.set("Cache-Control", "no-store, max-age=0");
       const snapshot = await db.collection("nexaOrders")
         .where("kind", "==", "pharmacy")
-        .where("createdAt", ">=", new Date(fromMs))
-        .where("createdAt", "<=", new Date(toMs))
+        .where("createdAt", ">=", period.fromDate)
+        .where("createdAt", "<", period.toExclusiveDate)
         .orderBy("createdAt", "desc")
         .limit(2_001)
         .get();
@@ -1110,7 +1120,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       }
 
       const report = {
-        period: { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString() },
+        period: { from: period.from, to: period.to, timeZone: period.timeZone },
         orderCount: snapshot.size,
         confirmedPaymentCount,
         statusCounts,
@@ -1128,8 +1138,9 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       await db.collection("adminAuditLogs").doc().create({
         actorUid: admin.uid,
         action: "pharmacy_operational_report_viewed",
-        periodFrom: new Date(fromMs),
-        periodTo: new Date(toMs),
+        periodFrom: period.fromDate,
+        periodTo: period.toDate,
+        timeZone: period.timeZone,
         orderCount: report.orderCount,
         createdAt: FieldValue.serverTimestamp(),
       });
