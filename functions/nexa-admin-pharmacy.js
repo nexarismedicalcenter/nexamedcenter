@@ -1390,7 +1390,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       return fail(res, 413, "request-too-large", "La demande d’incident est trop volumineuse.");
     }
     try {
-      const admin = await requireNexaPharmacyAdmin(req, req.method === "GET" ? "admin-pharmacy-incidents-read" : "admin-pharmacy-incidents-update", req.method === "GET" ? 60 : 30);
+      const admin = await requireNexaRootAdmin(req, req.method === "GET" ? "admin-pharmacy-incidents-read" : "admin-pharmacy-incidents-update", req.method === "GET" ? 60 : 30);
       res.set("Cache-Control", "no-store, max-age=0");
       const collection = db.collection("pharmacyIncidents");
       if (req.method === "GET") {
@@ -1487,6 +1487,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
     try {
       const admin = await requireNexaPharmacyAdmin(req, "admin-pharmacy-orders", 30);
+      const rootAdmin = configuredAdminUids().has(admin.uid);
       const body = getBody(req);
       if (!body || Object.keys(body).some((key) => !["action", "cursor", "orderId", "from", "to", "itemIndex", "quantity", "reason", "requestId"].includes(key))) {
         throw new ApiError(400, "invalid-pharmacy-order-request", "La demande de commande n’est pas valide.");
@@ -1551,12 +1552,14 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
             totalAmount: safeAmount(order.totalAmount, 20_000_000) || amount + transactionFee,
             deliveryFee: safeAmount(order.deliveryFee, 100_000),
             currency: clean(order.currency, 8) || "HTG",
-            refundRequired: order.refundRequired === true,
-            refundedAmount: safeAmount(order.refundedAmount),
-            refundedAmountMinor: Number.isSafeInteger(order.refundedAmountMinor) ? order.refundedAmountMinor : safeAmount(order.refundedAmount) * 100,
-            refundStatus: clean(order.refundStatus, 40),
-            refundMethod: clean(order.refundMethod, 40),
-            requestedRefundMethod: clean(order.requestedRefundMethod, 40),
+            ...(rootAdmin ? {
+              refundRequired: order.refundRequired === true,
+              refundedAmount: safeAmount(order.refundedAmount),
+              refundedAmountMinor: Number.isSafeInteger(order.refundedAmountMinor) ? order.refundedAmountMinor : safeAmount(order.refundedAmount) * 100,
+              refundStatus: clean(order.refundStatus, 40),
+              refundMethod: clean(order.refundMethod, 40),
+              requestedRefundMethod: clean(order.requestedRefundMethod, 40),
+            } : {}),
             createdAt: isoDate(order.createdAt),
           };
         });
@@ -1766,12 +1769,14 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
           totalAmount: safeAmount(order.totalAmount, 20_000_000) || amount + transactionFee,
           deliveryFee: safeAmount(order.deliveryFee, 100_000),
           currency: clean(order.currency, 8) || "HTG",
-          refundRequired: order.refundRequired === true,
+          ...(rootAdmin ? {
+            refundRequired: order.refundRequired === true,
             refundedAmount: safeAmount(order.refundedAmount),
             refundedAmountMinor: Number.isSafeInteger(order.refundedAmountMinor) ? order.refundedAmountMinor : safeAmount(order.refundedAmount) * 100,
-          refundStatus: clean(order.refundStatus, 40),
-          refundMethod: clean(order.refundMethod, 40),
-          requestedRefundMethod: clean(order.requestedRefundMethod, 40),
+            refundStatus: clean(order.refundStatus, 40),
+            refundMethod: clean(order.refundMethod, 40),
+            requestedRefundMethod: clean(order.requestedRefundMethod, 40),
+          } : {}),
           createdAt: isoDate(order.createdAt),
           updatedAt: isoDate(order.updatedAt),
         },
@@ -1790,7 +1795,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     if (req.method === "OPTIONS") return res.status(204).end();
     if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
     try {
-      const admin = await requireNexaPharmacyAdmin(req, "admin-pharmacy-report", 20);
+      const admin = await requireNexaRootAdmin(req, "admin-pharmacy-report", 20);
       const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
       const toValue = typeof req.query?.to === "string" ? req.query.to : "";
       let period = parseNexaLocalDateRange(fromValue, toValue);

@@ -150,6 +150,12 @@ test("dashboard access stays root-only until a NEXA pharmacy role is explicitly 
   const pharmacySettings = await call(functions.nexaAdminPharmacySettings, makeRequest({ uid: "pharmacy-staff-user" }));
   assert.equal(pharmacySettings.statusCode, 200, JSON.stringify(pharmacySettings.body));
   assert.equal(pharmacySettings.body.settings.lowStockDefault, 5);
+  const pharmacyFinancialReport = await call(functions.nexaAdminPharmacyReport, makeRequest({ uid: "pharmacy-staff-user" }, "GET", undefined, { from: "2026-12-01", to: "2026-12-29" }));
+  assert.equal(pharmacyFinancialReport.statusCode, 403);
+  assert.equal(pharmacyFinancialReport.body.code, "administrator-required");
+  const pharmacyIncidents = await call(functions.nexaAdminPharmacyIncidents, makeRequest({ uid: "pharmacy-staff-user" }));
+  assert.equal(pharmacyIncidents.statusCode, 403);
+  assert.equal(pharmacyIncidents.body.code, "administrator-required");
 
   roles.set("pharmacy-staff-user", { uid: "pharmacy-staff-user", role: "pharmacy_admin", status: "SUSPENDED" });
   const suspendedResponse = await call(functions.nexaAdminDashboardAccess, makeRequest({ uid: "pharmacy-staff-user" }));
