@@ -4,6 +4,7 @@ const { onRequest } = require("firebase-functions/v2/https");
 const { FieldPath } = require("firebase-admin/firestore");
 const { createHash } = require("node:crypto");
 const { parseNexaLocalDateRange } = require("./nexa-admin-date");
+const { cleanReference, normalizeMedicineReferences, loadMedicineReferences } = require("./nexa-medicine-references");
 
 const REGION = "us-east4";
 const ORDER_PAGE_SIZE = 25;
@@ -378,6 +379,79 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
       logger.error("NEXA admin pharmacy products failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
       return fail(res, 500, "admin-pharmacy-products-unavailable", "Les produits pharmacie ne sont pas accessibles.");
+    }
+  });
+
+  const nexaAdminPharmacyReferences = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (!["GET", "POST"].includes(req.method)) { res.set("Allow", "GET, POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    if (req.method === "POST" && ((Number(req.get("Content-Length")) || 0) > 65_536 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 65_536))) {
+      return fail(res, 413, "request-too-large", "Le référentiel est trop volumineux.");
+    }
+    try {
+      const admin = await requireNexaPharmacyAdmin(req, req.method === "GET" ? "admin-pharmacy-references-read" : "admin-pharmacy-references-write", req.method === "GET" ? 30 : 10);
+      res.set("Cache-Control", "no-store, max-age=0");
+      if (req.method === "GET") {
+        const references = await loadMedicineReferences(db);
+        await db.collection("adminAuditLogs").doc().create({
+          actorUid: admin.uid, action: "pharmacy_medicine_references_listed", resource: "nexaMedicineReferenceSets/active",
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        return res.status(200).json({ ok: true, references });
+      }
+
+      const body = getBody(req);
+      if (!body) throw new ApiError(400, "invalid-medicine-references", "Le référentiel envoyé n’est pas valide.");
+      if (typeof body.version !== "string" || !body.version.trim() || body.version.trim().length > 40) {
+        throw new ApiError(400, "invalid-medicine-reference-version", "Indiquez une version de référentiel de 1 à 40 caractères.");
+      }
+      const references = normalizeMedicineReferences(body);
+      const definitions = [
+        ["pharmaceuticalForms", 300],
+        ["administrationRoutes", 160],
+        ["therapeuticClasses", 400],
+      ];
+      for (const [field, maximum] of definitions) {
+        const incoming = body[field];
+        if (!Array.isArray(incoming) || incoming.length < 1 || incoming.length > maximum || references[field].length !== incoming.length) {
+          throw new ApiError(400, "invalid-medicine-references", "Chaque liste doit contenir des valeurs uniques et rester dans la limite autorisée.");
+        }
+      }
+      if (!references.version || references.version.length > 40) throw new ApiError(400, "invalid-medicine-reference-version", "Indiquez une version de référentiel valide.");
+
+      const referenceRef = db.collection("nexaMedicineReferenceSets").doc("active");
+      const auditRef = db.collection("adminAuditLogs").doc();
+      const now = FieldValue.serverTimestamp();
+      const saved = { ...references, updatedAt: now, updatedByUid: admin.uid };
+      await db.runTransaction(async (transaction) => {
+        const before = await transaction.get(referenceRef);
+        const prior = before.exists ? normalizeMedicineReferences(before.data()) : null;
+        transaction.set(referenceRef, saved);
+        transaction.create(auditRef, {
+          actorUid: admin.uid,
+          action: "pharmacy_medicine_references_updated",
+          resource: "nexaMedicineReferenceSets/active",
+          before: prior ? {
+            version: prior.version,
+            pharmaceuticalForms: prior.pharmaceuticalForms.length,
+            administrationRoutes: prior.administrationRoutes.length,
+            therapeuticClasses: prior.therapeuticClasses.length,
+          } : null,
+          after: {
+            version: references.version,
+            pharmaceuticalForms: references.pharmaceuticalForms.length,
+            administrationRoutes: references.administrationRoutes.length,
+            therapeuticClasses: references.therapeuticClasses.length,
+          },
+          createdAt: now,
+        });
+      });
+      return res.status(200).json({ ok: true, references });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA pharmacy medicine references failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-pharmacy-references-unavailable", "Le référentiel des médicaments n’est pas accessible.");
     }
   });
 
@@ -1417,5 +1491,5 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
-  return { nexaAdminPharmacyProducts, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
+  return { nexaAdminPharmacyProducts, nexaAdminPharmacyReferences, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
 };

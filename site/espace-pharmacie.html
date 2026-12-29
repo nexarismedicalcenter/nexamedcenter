@@ -88,9 +88,9 @@
               <label for="pharmacie-product-name">Nom du médicament<input id="pharmacie-product-name" name="name" maxlength="180" required></label>
               <label for="pharmacie-product-dci">DCI<input id="pharmacie-product-dci" name="dci" maxlength="180" required></label>
               <label for="pharmacie-product-dosage">Dosage ou concentration<input id="pharmacie-product-dosage" name="dosage" maxlength="120" required></label>
-              <label for="pharmacie-product-route">Voie d’administration<input id="pharmacie-product-route" name="route" maxlength="120" placeholder="Ex. orale, intramusculaire" required></label>
-              <label for="pharmacie-product-form-value">Forme pharmaceutique<input id="pharmacie-product-form-value" name="pharmaceuticalForm" maxlength="100" required></label>
-              <label for="pharmacie-product-class">Classe thérapeutique<input id="pharmacie-product-class" name="therapeuticClass" maxlength="120" required></label>
+              <label for="pharmacie-product-route">Voie d’administration<select id="pharmacie-product-route" name="route" required><option value="">Choisir une voie</option></select></label>
+              <label for="pharmacie-product-form-value">Forme pharmaceutique<select id="pharmacie-product-form-value" name="pharmaceuticalForm" required><option value="">Choisir une forme</option></select></label>
+              <label for="pharmacie-product-class">Classe thérapeutique<select id="pharmacie-product-class" name="therapeuticClass" required><option value="">Choisir une classe</option></select></label>
               <label for="pharmacie-product-manufacturer">Fabricant<input id="pharmacie-product-manufacturer" name="manufacturer" maxlength="120"></label>
               <label for="pharmacie-product-category">Catégorie réglementaire<select id="pharmacie-product-category" name="regulatoryCategory" required><option value="OTC">Sans ordonnance (OTC)</option><option value="PRESCRIPTION">Ordonnance</option><option value="CONTROLLED">Contrôlé</option><option value="NARCOTIC">Stupéfiant</option><option value="SENSITIVE">Sensible</option></select></label>
               <label for="pharmacie-product-price">Prix unitaire (HTG)<input id="pharmacie-product-price" name="price" type="number" min="1" max="10000000" step="1" required></label>

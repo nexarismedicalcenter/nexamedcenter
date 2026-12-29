@@ -54,6 +54,36 @@ let currentOrders = [];
 let currentProducts = [];
 let busyOrderId = "";
 let productBusy = false;
+let medicineReferences = null;
+
+function populateMedicineReferenceSelect(select, values, selectedValue = "") {
+  const placeholder = select.options[0]?.cloneNode(true);
+  const options = document.createDocumentFragment();
+  if (placeholder) options.append(placeholder);
+  let hasSelected = false;
+  values.forEach((value) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    if (value === selectedValue) hasSelected = true;
+    options.append(option);
+  });
+  if (selectedValue && !hasSelected) {
+    const historic = document.createElement("option");
+    historic.value = selectedValue;
+    historic.textContent = `${selectedValue} (valeur déjà enregistrée)`;
+    options.append(historic);
+  }
+  select.replaceChildren(options);
+  select.value = selectedValue;
+}
+
+function populateMedicineReferenceFields(current = {}) {
+  if (!medicineReferences) return;
+  populateMedicineReferenceSelect(productForm.elements.route, medicineReferences.administrationRoutes, current.route || "");
+  populateMedicineReferenceSelect(productForm.elements.pharmaceuticalForm, medicineReferences.pharmaceuticalForms, current.pharmaceuticalForm || "");
+  populateMedicineReferenceSelect(productForm.elements.therapeuticClass, medicineReferences.therapeuticClasses, current.therapeuticClass || "");
+}
 
 function makeText(tag, className, value) {
   const element = document.createElement(tag);
@@ -291,6 +321,7 @@ function syncPrescriptionControl() {
 
 function clearProductEditor() {
   productForm.reset();
+  populateMedicineReferenceFields();
   productIdInput.value = "";
   productStockInput.value = "0";
   productStockField.hidden = false;
@@ -312,9 +343,7 @@ function openProductEditor(product = null) {
   productForm.elements.name.value = product.name || "";
   productForm.elements.dci.value = product.dci || "";
   productForm.elements.dosage.value = product.dosage || "";
-  productForm.elements.route.value = product.route || "";
-  productForm.elements.pharmaceuticalForm.value = product.pharmaceuticalForm || "";
-  productForm.elements.therapeuticClass.value = product.therapeuticClass || "";
+  populateMedicineReferenceFields(product);
   productForm.elements.manufacturer.value = product.manufacturer || "";
   productCategoryInput.value = product.regulatoryCategory || "OTC";
   productForm.elements.price.value = String(product.price || "");
@@ -448,6 +477,14 @@ async function loadProducts() {
   showMessage(productsError, "");
   try {
     const response = await requestNexaFunction(currentUser, "nexaPharmacyProviderProducts", "GET");
+    const references = response.medicineReferences;
+    if (!references || !Array.isArray(references.administrationRoutes) || !references.administrationRoutes.length ||
+      !Array.isArray(references.pharmaceuticalForms) || !references.pharmaceuticalForms.length ||
+      !Array.isArray(references.therapeuticClasses) || !references.therapeuticClasses.length) {
+      throw new Error("Le référentiel des médicaments NEXA n’est pas disponible.");
+    }
+    medicineReferences = references;
+    populateMedicineReferenceFields();
     currentProducts = Array.isArray(response.products) ? response.products : [];
     renderProducts();
   } catch (error) {

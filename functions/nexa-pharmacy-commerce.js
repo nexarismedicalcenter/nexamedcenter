@@ -3,6 +3,7 @@
 const { createHash, randomBytes } = require("node:crypto");
 const { onRequest } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
+const { loadMedicineReferences, isAllowedMedicineReference } = require("./nexa-medicine-references");
 
 const REGION = "us-east4";
 const HOLD_MINUTES = 30;
@@ -326,7 +327,10 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
 
       if (req.method === "GET") {
         await enforceUserRateLimit(user.uid, "pharmacy-products-read", 60, 60_000);
-        const snapshot = await db.collection("pharmacyProducts").where("providerUid", "==", user.uid).limit(200).get();
+        const [snapshot, medicineReferences] = await Promise.all([
+          db.collection("pharmacyProducts").where("providerUid", "==", user.uid).limit(200).get(),
+          loadMedicineReferences(db),
+        ]);
         const products = snapshot.docs.map((doc) => {
           const data = doc.data() || {};
           const lots = normalizedLots(data);
@@ -347,7 +351,7 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
             publicationStatus: clean(data.publicationStatus, 40) || "PENDING_REVIEW", active: data.active === true, reviewReason: clean(data.reviewReason, 500),
           };
         }).sort((left, right) => left.name.localeCompare(right.name, "fr"));
-        return res.status(200).json({ ok: true, products });
+        return res.status(200).json({ ok: true, products, medicineReferences });
       }
 
       await enforceUserRateLimit(user.uid, "pharmacy-product-write", 30, 5 * 60_000);
@@ -385,6 +389,7 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
       const price = input.price;
       const initialStock = input.stock;
       const prescriptionRequired = input.prescriptionRequired === true || ["PRESCRIPTION", "CONTROLLED", "NARCOTIC", "SENSITIVE"].includes(regulatoryCategory);
+      const medicineReferences = await loadMedicineReferences(db);
       const coldChainRequired = input.coldChainRequired === true;
       let delivery;
       try { delivery = pharmacyDeliveryConfiguration(input, coldChainRequired); }
@@ -423,6 +428,16 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
         if (!freshProvider.exists || freshProvider.get("type") !== "pharmacy" || freshProvider.get("status") !== "verified" || freshProvider.get("publiclyListed") !== true) throw new ApiError(403, "provider-no-longer-authorized", "Le profil pharmacie n’est plus autorisé.");
         if (productId && (!productSnapshot?.exists || productSnapshot.get("providerUid") !== user.uid)) throw new ApiError(404, "product-not-found", "Ce produit n’appartient pas à votre pharmacie.");
         const prior = productSnapshot?.data() || {};
+        const referenceFields = [
+          ["route", route, "administrationRoutes"],
+          ["pharmaceuticalForm", pharmaceuticalForm, "pharmaceuticalForms"],
+          ["therapeuticClass", therapeuticClass, "therapeuticClasses"],
+        ];
+        for (const [productField, selected, referenceField] of referenceFields) {
+          if (!isAllowedMedicineReference(referenceField, selected, medicineReferences) && (!productId || selected !== clean(prior[productField], 160))) {
+            throw new ApiError(400, "medicine-reference-invalid", "Choisissez une valeur du référentiel NEXA pour la voie, la forme et la classe thérapeutique.");
+          }
+        }
         const priorLots = normalizedLots(prior);
         const priorInventory = stockSummary(priorLots);
         if (productId && priorInventory.reservedStock > 0) throw new ApiError(409, "product-stock-reserved", "Une commande réserve encore ce produit. Modifiez sa fiche après la résolution de ces commandes.");
