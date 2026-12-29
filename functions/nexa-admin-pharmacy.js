@@ -95,14 +95,14 @@ function inventoryOf(product, now = Date.now()) {
   };
 }
 
-function inventoryAlerts(productId, product, inventory, now = Date.now()) {
+function inventoryAlerts(productId, product, inventory, now = Date.now(), lowStockDefault = 5) {
   const alerts = [];
   const name = clean(product?.name, 180) || "Produit pharmacie";
   const availableStock = inventory.availableStock;
   const isPublished = product?.publicationStatus === "PUBLISHED";
   const threshold = Number.isSafeInteger(product?.lowStockThreshold) && product.lowStockThreshold >= 1 && product.lowStockThreshold <= 100_000
     ? product.lowStockThreshold
-    : 5;
+    : lowStockDefault;
   if (availableStock === 0) {
     alerts.push({ type: "OUT_OF_STOCK", severity: "ERROR", productId, productName: name, availableStock, threshold });
   } else if (isPublished && availableStock <= threshold) {
@@ -266,6 +266,58 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     await enforceUserRateLimit(admin.uid, action, limit, 60_000);
     return admin;
   }
+
+  async function readPharmacyLowStockDefault() {
+    const snapshot = await db.collection("nexaAdminSettings").doc("pharmacy").get();
+    const value = snapshot.exists ? snapshot.get("lowStockDefault") : null;
+    return Number.isSafeInteger(value) && value >= 0 && value <= 100_000 ? value : 5;
+  }
+
+  const nexaAdminPharmacySettings = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (!["GET", "POST"].includes(req.method)) { res.set("Allow", "GET, POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    if (req.method === "POST" && ((Number(req.get("Content-Length")) || 0) > 4_096 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 4_096))) {
+      return fail(res, 413, "request-too-large", "Les réglages dépassent la taille autorisée.");
+    }
+    try {
+      const admin = await requireNexaPharmacyAdmin(req, req.method === "GET" ? "admin-pharmacy-settings-read" : "admin-pharmacy-settings-save", req.method === "GET" ? 30 : 20);
+      res.set("Cache-Control", "no-store, max-age=0");
+      const settingsRef = db.collection("nexaAdminSettings").doc("pharmacy");
+      if (req.method === "GET") {
+        const lowStockDefault = await readPharmacyLowStockDefault();
+        await db.collection("adminAuditLogs").doc().create({
+          actorUid: admin.uid,
+          action: "pharmacy_settings_viewed",
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        return res.status(200).json({ ok: true, settings: { lowStockDefault } });
+      }
+
+      const body = getBody(req);
+      if (!body || Object.keys(body).length !== 1 || !Object.hasOwn(body, "lowStockDefault") ||
+        !Number.isSafeInteger(body.lowStockDefault) || body.lowStockDefault < 0 || body.lowStockDefault > 100_000) {
+        throw new ApiError(400, "invalid-pharmacy-settings", "Le seuil global doit être un nombre entier entre 0 et 100 000.");
+      }
+      await settingsRef.set({
+        lowStockDefault: body.lowStockDefault,
+        updatedByUid: admin.uid,
+        updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
+      await db.collection("adminAuditLogs").doc().create({
+        actorUid: admin.uid,
+        action: "pharmacy_settings_updated",
+        resource: settingsRef.path,
+        lowStockDefault: body.lowStockDefault,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ ok: true, settings: { lowStockDefault: body.lowStockDefault } });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA admin pharmacy settings failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-pharmacy-settings-unavailable", "Les réglages pharmacie ne sont pas accessibles.");
+    }
+  });
 
   const nexaAdminPharmacyProducts = onRequest({ region: REGION, maxInstances: 10 }, async (req, res) => {
     if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
@@ -582,6 +634,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       res.set("Cache-Control", "no-store, max-age=0");
 
       if (req.method === "GET") {
+        const lowStockDefault = await readPharmacyLowStockDefault();
         const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
         if (rawCursor && (!/^[A-Za-z0-9_-]{10,200}$/.test(rawCursor) || rawCursor.includes("/"))) {
           throw new ApiError(400, "invalid-inventory-cursor", "Le repère d’inventaire n’est pas valide.");
@@ -614,7 +667,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
             stock: inventory.stock,
             reservedStock: inventory.reservedStock,
             availableStock: inventory.availableStock,
-            lowStockThreshold: Number.isSafeInteger(data.lowStockThreshold) && data.lowStockThreshold >= 1 && data.lowStockThreshold <= 100_000 ? data.lowStockThreshold : 5,
+            lowStockThreshold: Number.isSafeInteger(data.lowStockThreshold) && data.lowStockThreshold >= 1 && data.lowStockThreshold <= 100_000 ? data.lowStockThreshold : lowStockDefault,
             lots: inventory.lots.map((lot) => ({
               lotNumber: lot.lotNumber,
               expirationDate: clean(lot.expirationDate, 30),
@@ -626,7 +679,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
             })),
           };
         });
-        const alerts = page.flatMap((doc, index) => inventoryAlerts(doc.id, doc.data() || {}, inventoryOf(doc.data() || {}), Date.now()).map((alert) => ({ ...alert, providerUid: clean(doc.get("providerUid"), 128), productPageIndex: index + 1 })));
+        const alerts = page.flatMap((doc, index) => inventoryAlerts(doc.id, doc.data() || {}, inventoryOf(doc.data() || {}), Date.now(), lowStockDefault).map((alert) => ({ ...alert, providerUid: clean(doc.get("providerUid"), 128), productPageIndex: index + 1 })));
         await db.collection("adminAuditLogs").doc().create({
           actorUid: admin.uid,
           action: "pharmacy_inventory_and_alerts_listed",
@@ -744,11 +797,12 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       const hasMore = snapshot.docs.length > pageSize;
       const page = snapshot.docs.slice(0, pageSize);
       const now = Date.now();
+      const lowStockDefault = await readPharmacyLowStockDefault();
       const alertCounts = {};
       let totalAlertCount = 0;
       for (const doc of page) {
         const product = doc.data() || {};
-        const alerts = inventoryAlerts(doc.id, product, inventoryOf(product, now), now);
+        const alerts = inventoryAlerts(doc.id, product, inventoryOf(product, now), now, lowStockDefault);
         for (const alert of alerts) {
           alertCounts[alert.type] = (alertCounts[alert.type] || 0) + 1;
           totalAlertCount += 1;
@@ -895,6 +949,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       const hasMore = snapshot.docs.length > productPageSize;
       const page = snapshot.docs.slice(0, productPageSize);
       const now = Date.now();
+      const lowStockDefault = await readPharmacyLowStockDefault();
       const alertCounts = {};
       let totalAlertCount = 0;
       let createdAlertCount = 0;
@@ -903,7 +958,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
 
       async function syncProductAlerts(productDoc) {
         const product = productDoc.data() || {};
-        const currentAlerts = inventoryAlerts(productDoc.id, product, inventoryOf(product, now), now);
+        const currentAlerts = inventoryAlerts(productDoc.id, product, inventoryOf(product, now), now, lowStockDefault);
         const alertsRef = db.collection("pharmacyInventoryAlerts");
         const existingSnapshot = await alertsRef.where("productId", "==", productDoc.id).get();
         const desiredById = new Map(currentAlerts.map((alert) => [inventoryAlertId(alert), alert]));
@@ -1606,5 +1661,5 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
-  return { nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
+  return { nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacySettings, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
 };
