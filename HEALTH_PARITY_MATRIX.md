@@ -1,5 +1,9 @@
 # Cartographie de parité Smart Cut Health → NEXA
 
+## Seuil global des alertes de stock pharmacie — 29 décembre 2026
+
+Le dashboard admin propose un seuil par défaut de stock bas, compris entre 0 et 100 000. Une valeur définie sur un produit garde la priorité; 0 désactive seulement l’avertissement de stock bas par défaut, pas les ruptures. `nexaAdminPharmacySettings` vérifie Firebase Auth, App Check, l’UID NEXA admin et le débit, puis journalise les lectures et modifications dans `adminAuditLogs`. L’inventaire, le calcul agrégé et le scan d’alertes persistantes consomment cette même valeur; les documents d’alerte existants changent lors de la prochaine analyse complète. La fonction et les fonctions d’alerte ont été déployées dans `nexaris-1339d`; la fonction refuse une requête sans authentification (`401`). Le dashboard `99893cb` a été publié par Pages, workflow `52592893674` (succès); la page et son module renvoient `200` avec le réglage. Aucun réglage Firestore ni produit de production n’a été modifié pendant le déploiement.
+
 ## Publication des partenaires labo/imagerie
 
 Le dashboard indépendant permet à un admin de publier ou retirer du répertoire un partenaire laboratoire/imagerie déjà vérifié, avec motif fixe et audit avant/après. Le retrait empêche les nouvelles commandes publiques; un partenaire qui reste vérifié peut finir les commandes déjà affectées et transmettre leurs résultats. La tranche backend `0cbec82` et dashboard `dcffbbc` est publiée; le workflow Pages `52574167167` a réussi sur le SHA dashboard attendu. Les routes protégées refusent les appels anonymes (`401`).
