@@ -684,6 +684,203 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     return result;
   }
 
+  const PARTIAL_SERVICE_REFUND_TYPES = new Set(["pharmacy-order", "laboratory-order", "imaging-order"]);
+
+  async function recordPartialServiceRefund({ resourceType, resourceId, amount, reason, refundMethod, receiptReference, requestId, adminUid, confirmAction }) {
+    if (!confirmAction) throw new ApiError(400, "refund-confirmation-required", "Confirmez les conditions du remboursement choisi.");
+    if (!PARTIAL_SERVICE_REFUND_TYPES.has(resourceType)) throw new ApiError(400, "invalid-refund-type", "Ce service ne prend pas en charge les remboursements partiels.");
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10_000_000) throw new ApiError(400, "invalid-refund-amount", "Indiquez un montant entier en HTG supérieur à zéro.");
+    if (reason.length < 8) throw new ApiError(400, "refund-reason-required", "Indiquez un motif d’au moins huit caractères.");
+    if (!["NEXA_WALLET", "CASH_MANUAL"].includes(refundMethod)) throw new ApiError(400, "invalid-refund-method", "Choisissez le Wallet NEXA ou un remboursement manuel déjà effectué.");
+    if (refundMethod === "CASH_MANUAL" && receiptReference.length < 4) throw new ApiError(400, "refund-receipt-required", "Enregistrez la référence du reçu de remise en espèces.");
+    if (!/^[A-Za-z0-9_-]{20,80}$/.test(requestId)) throw new ApiError(400, "invalid-refund-request-id", "La référence de la demande n’est pas valide.");
+
+    const { collection, ref: sourceRef } = await readRefundable(resourceType, resourceId);
+    const requestKey = hash(`NEXA_PARTIAL_REFUND:${resourceType}:${resourceId}:${requestId}`);
+    const refundRef = db.collection("nexaRefundLedger").doc(requestKey);
+    const walletLedgerRef = db.collection("nexaWalletLedger").doc(hash(`NEXA_PARTIAL_WALLET_REFUND:${resourceType}:${resourceId}:${requestId}`));
+    const auditRef = db.collection("adminAuditLogs").doc();
+    const result = await db.runTransaction(async (transaction) => {
+      const sourceSnapshot = await transaction.get(sourceRef);
+      if (!sourceSnapshot.exists) throw new ApiError(404, "refund-resource-not-found", "La commande n’existe pas.");
+      const source = sourceSnapshot.data() || {};
+      const priorRefundSnapshot = await transaction.get(refundRef);
+      if (priorRefundSnapshot.exists) {
+        const prior = priorRefundSnapshot.data() || {};
+        const amountMinor = amount * 100;
+        const matches = prior.requestId === requestId && prior.resourceType === resourceType && prior.resourceId === resourceId &&
+          prior.refundMethod === refundMethod && Number(prior.amountMinor) === amountMinor && prior.reason === reason &&
+          (refundMethod !== "CASH_MANUAL" || prior.receiptReference === receiptReference) && prior.status === "COMPLETED";
+        if (!matches) throw new ApiError(409, "refund-request-id-conflict", "Cette référence de remboursement a déjà été utilisée pour une autre demande.");
+        const serviceAmountMinor = Number(source.amount) * 100;
+        const refundedMinor = Number.isSafeInteger(source.refundedAmountMinor)
+          ? source.refundedAmountMinor
+          : Number.isSafeInteger(source.refundedAmount) && source.refundedAmount >= 0 ? source.refundedAmount * 100 : 0;
+        return {
+          alreadyProcessed: true,
+          amount,
+          refundMethod,
+          refundId: requestKey,
+          remainingAmount: Number.isSafeInteger(serviceAmountMinor) && Number.isSafeInteger(refundedMinor)
+            ? Math.max(0, serviceAmountMinor - refundedMinor) / 100
+            : null,
+        };
+      }
+      const expectedKind = ORDER_KINDS[resourceType];
+      if (source.kind !== expectedKind || source.paymentStatus !== "PAID" || source.settlementStatus !== "CONFIRMED" || source.refundRequired === true ||
+        ["CANCELLED", "PROVIDER_REFUSED", "PAYMENT_REVIEW_REQUIRED", "REFUNDED"].includes(String(source.status || "").toUpperCase())) {
+        throw new ApiError(409, "refund-not-eligible", "Seule une commande payée et réglée, hors dossier déjà en revue, peut recevoir ce remboursement partiel.");
+      }
+      const patientUid = typeof source.patientUid === "string" ? source.patientUid : "";
+      const paymentRef = typeof source.moncashPaymentRef === "string" ? source.moncashPaymentRef : "";
+      if (!patientUid || !/^[A-Za-z0-9_-]{20,64}$/.test(paymentRef)) throw new ApiError(409, "refund-source-invalid", "La commande ne contient pas de paiement NEXA vérifiable.");
+      const serviceAmount = Number(source.amount);
+      const serviceAmountMinor = serviceAmount * 100;
+      if (!Number.isSafeInteger(serviceAmount) || serviceAmount < 1 || serviceAmount > 10_000_000 || !Number.isSafeInteger(serviceAmountMinor)) {
+        throw new ApiError(409, "refund-service-amount-invalid", "Le prix du service ne peut pas être confirmé.");
+      }
+      const priorRefundedMinor = Number.isSafeInteger(source.refundedAmountMinor)
+        ? source.refundedAmountMinor
+        : Number.isSafeInteger(source.refundedAmount) && source.refundedAmount >= 0 ? source.refundedAmount * 100 : 0;
+      if (!Number.isSafeInteger(priorRefundedMinor) || priorRefundedMinor < 0 || priorRefundedMinor > serviceAmountMinor) {
+        throw new ApiError(409, "refund-ledger-conflict", "Le cumul des remboursements enregistrés est incohérent.");
+      }
+      const [profileSnapshot, paymentSnapshot, walletSnapshot, alertsSnapshot, receiptSnapshot] = await Promise.all([
+        transaction.get(db.collection("patientProfiles").doc(patientUid)),
+        transaction.get(db.collection("paymentIntents").doc(paymentRef)),
+        refundMethod === "NEXA_WALLET" ? transaction.get(db.collection("nexaPatientWallets").doc(patientUid)) : Promise.resolve(null),
+        transaction.get(db.collection("paymentSettlementAlerts").where("resourceId", "==", resourceId).limit(100)),
+        refundMethod === "CASH_MANUAL" ? transaction.get(sourceRef.collection("refunds").where("receiptReference", "==", receiptReference).limit(1)) : Promise.resolve(null),
+      ]);
+      if (receiptSnapshot?.docs?.length) throw new ApiError(409, "refund-receipt-already-used", "Cette référence de reçu est déjà enregistrée pour cette commande.");
+      const alertAlreadyRefunded = alertsSnapshot.docs.some((alert) => alert.get("resourceType") === resourceType &&
+        ["manual_refund_confirmed", "manual_cash_refund_confirmed", "manual_moncash_refund_confirmed"].includes(String(alert.get("resolution") || "")));
+      if (alertAlreadyRefunded) throw new ApiError(409, "external-refund-already-recorded", "Un remboursement externe est déjà consigné pour cette commande.");
+      const payment = paymentSnapshot.data() || {};
+      const expectedResourcePath = `${collection}/${resourceId}`;
+      const amountMinor = amount * 100;
+      if (!Number.isSafeInteger(amountMinor) || !profileSnapshot.exists || profileSnapshot.get("role") !== "patient" ||
+        payment.status !== "paid" || payment.resourceType !== resourceType || payment.resourcePath !== expectedResourcePath || payment.uid !== patientUid ||
+        String(payment.currency || "").toUpperCase() !== "HTG" || !paymentMatches(source, payment)) {
+        throw new ApiError(409, "refund-payment-mismatch", "Le paiement NEXA ne correspond pas au prix du service et aux frais enregistrés.");
+      }
+      const availableMinor = serviceAmountMinor - priorRefundedMinor;
+      if (amountMinor > availableMinor) throw new ApiError(409, "refund-exceeds-service-balance", `Le remboursement demandé dépasse le solde remboursable de ${Math.floor(availableMinor / 100)} HTG.`);
+
+      const now = FieldValue.serverTimestamp();
+      let walletLedgerIdValue = "";
+      if (refundMethod === "NEXA_WALLET") {
+        const wallet = walletSnapshot?.data() || {};
+        const availableWalletMinor = wallet.availableMinor === undefined ? 0 : Number(wallet.availableMinor);
+        const reservedMinor = wallet.reservedMinor === undefined ? 0 : Number(wallet.reservedMinor);
+        if (!Number.isSafeInteger(availableWalletMinor) || availableWalletMinor < 0 || !Number.isSafeInteger(reservedMinor) || reservedMinor < 0 ||
+          !Number.isSafeInteger(availableWalletMinor + amountMinor) || (wallet.currency && wallet.currency !== "HTG") || (wallet.status && wallet.status !== "ACTIVE")) {
+          throw new ApiError(409, "wallet-state-invalid", "Le portefeuille NEXA ne peut pas recevoir ce crédit actuellement.");
+        }
+        walletLedgerIdValue = walletLedgerRef.id;
+        transaction.set(db.collection("nexaPatientWallets").doc(patientUid), {
+          userUid: patientUid, currency: "HTG", availableMinor: availableWalletMinor + amountMinor,
+          reservedMinor, status: wallet.status || "ACTIVE", updatedAt: now,
+        }, { merge: true });
+        transaction.create(walletLedgerRef, {
+          userUid: patientUid, walletId: patientUid, type: "REFUND", direction: "CREDIT", amountMinor, currency: "HTG",
+          resourceType, resourceId, paymentRef, reason: "admin-partial-service-refund", source: "NEXA_ADMIN", status: "COMPLETED",
+          createdAt: now, createdByUid: adminUid, refundRequestId: requestId,
+        });
+      }
+      const refundedTotalMinor = priorRefundedMinor + amountMinor;
+      const isComplete = refundedTotalMinor === serviceAmountMinor;
+      transaction.create(refundRef, {
+        userUid: patientUid, resourceType, resourceId, paymentRef, requestId, amountMinor, currency: "HTG", refundMethod,
+        serviceAmountMinor: amountMinor, reason,
+        ...(refundMethod === "CASH_MANUAL" ? { receiptReference, externalRefundConfirmed: true } : { walletLedgerId: walletLedgerIdValue }),
+        ...(Number(source.transactionFee) > 0 ? { nonRefundableTransactionFeeMinor: Number(source.transactionFee) * 100 } : {}),
+        status: "COMPLETED", createdAt: now, createdByUid: adminUid,
+      });
+      transaction.create(sourceRef.collection("refunds").doc(requestKey), {
+        requestId, amount, amountMinor, currency: "HTG", refundMethod, reason,
+        ...(refundMethod === "CASH_MANUAL" ? { receiptReference } : {}),
+        status: "COMPLETED", createdAt: now, createdByUid: adminUid,
+      });
+      const previousMethods = Array.isArray(source.refundMethods) ? source.refundMethods.filter((item) => ["NEXA_WALLET", "CASH_MANUAL"].includes(item))
+        : ["NEXA_WALLET", "CASH_MANUAL"].includes(source.refundMethod) ? [source.refundMethod] : [];
+      const refundMethods = [...new Set([...previousMethods, refundMethod])];
+      const patch = {
+        refundedAmountMinor: refundedTotalMinor,
+        refundedAmount: refundedTotalMinor / 100,
+        refundMethods,
+        refundMethod: refundMethods.length > 1 ? "MIXED" : refundMethod,
+        refundStatus: isComplete ? "COMPLETED" : "PARTIALLY_COMPLETED",
+        lastRefundRequestId: requestId,
+        lastRefundedAt: now,
+        updatedAt: now,
+      };
+      if (isComplete) Object.assign(patch, { status: "REFUNDED", paymentStatus: "REFUNDED", refundRequired: false, refundedAt: now });
+      if (refundMethod === "CASH_MANUAL") Object.assign(patch, { manualCashRefundReference: receiptReference, manualCashRefundReason: reason });
+      if (refundMethod === "NEXA_WALLET") patch.walletLedgerId = walletLedgerIdValue;
+      transaction.update(sourceRef, patch);
+      transaction.create(auditRef, {
+        actorUid: adminUid, action: refundMethod === "CASH_MANUAL" ? "service_partial_cash_refund_recorded" : "service_partial_wallet_refund_credited",
+        resource: `${collection}/${resourceId}`, amountMinor, refundedTotalMinor, serviceAmountMinor, remainingServiceAmountMinor: serviceAmountMinor - refundedTotalMinor,
+        reason, ...(refundMethod === "CASH_MANUAL" ? { receiptReference } : {}), createdAt: now,
+      });
+      return { alreadyProcessed: false, amount, refundMethod, refundId: requestKey, remainingAmount: (serviceAmountMinor - refundedTotalMinor) / 100, isComplete, userUid: patientUid, walletLedgerId: walletLedgerIdValue };
+    });
+    if (!result.alreadyProcessed) {
+      const walletRefund = result.refundMethod === "NEXA_WALLET";
+      await createNexaNotification(result.userUid, `service-refund:${result.refundId}`, {
+        type: walletRefund ? "wallet_refund_credited" : "manual_refund_recorded",
+        title: walletRefund ? "Remboursement crédité" : "Remboursement manuel enregistré",
+        body: `${new Intl.NumberFormat("fr-HT").format(result.amount)} HTG ont été ${walletRefund ? "crédités dans votre Wallet NEXA" : "remis manuellement"} pour une commande. Les frais de transaction ne sont pas remboursés.`,
+        url: "/espace-patient.html",
+      }).catch((error) => logger.warn("NEXA partial refund notification failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
+    }
+    return result;
+  }
+
+  const nexaAdminPartialServiceRefunds = requestHandler({ methods: ["GET", "POST"], action: "admin-partial-service-refunds", limit: 30 }, async (req, res, admin) => {
+    if (req.method === "GET") {
+      const resourceType = cleanString(req.query.resourceType, 40);
+      const resourceId = cleanString(req.query.resourceId, 200);
+      if (!PARTIAL_SERVICE_REFUND_TYPES.has(resourceType) || !/^[A-Za-z0-9_-]{10,200}$/.test(resourceId)) {
+        throw new ApiError(400, "invalid-refund-history-request", "La référence de commande n’est pas valide.");
+      }
+      const { ref } = await readRefundable(resourceType, resourceId);
+      const source = await ref.get();
+      if (!source.exists || source.get("kind") !== ORDER_KINDS[resourceType]) throw new ApiError(404, "refund-resource-not-found", "La commande n’existe pas.");
+      const snapshot = await ref.collection("refunds").orderBy("createdAt", "desc").limit(100).get();
+      const refunds = snapshot.docs.map((document) => {
+        const item = document.data() || {};
+        return {
+          id: document.id,
+          amount: Number.isSafeInteger(item.amount) && item.amount > 0 ? item.amount : 0,
+          refundMethod: cleanString(item.refundMethod, 32),
+          reason: cleanString(item.reason, 500),
+          receiptReference: cleanString(item.receiptReference, 120),
+          createdAt: dateIso(item.createdAt),
+        };
+      });
+      await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "partial_service_refund_history_viewed", resource: ref.path, resultCount: refunds.length, createdAt: FieldValue.serverTimestamp() });
+      return res.status(200).json({ ok: true, refunds });
+    }
+    const body = getRequestBody(req);
+    if (!body || Object.keys(body).some((key) => !["resourceType", "resourceId", "amount", "reason", "refundMethod", "receiptReference", "requestId", "confirmAction"].includes(key))) {
+      throw new ApiError(400, "invalid-partial-refund-request", "La demande de remboursement n’est pas valide.");
+    }
+    const result = await recordPartialServiceRefund({
+      resourceType: cleanString(body.resourceType, 40),
+      resourceId: cleanString(body.resourceId, 200),
+      amount: body.amount,
+      reason: cleanString(body.reason, 500),
+      refundMethod: cleanString(body.refundMethod, 32).toUpperCase(),
+      receiptReference: cleanString(body.receiptReference, 120),
+      requestId: cleanString(body.requestId, 80),
+      adminUid: admin.uid,
+      confirmAction: body.confirmAction === true,
+    });
+    return res.status(200).json({ ok: true, amount: result.amount, currency: "HTG", refundMethod: result.refundMethod, refundLedgerId: result.refundId, remainingAmount: result.remainingAmount ?? null, alreadyProcessed: result.alreadyProcessed });
+  });
+
   const nexaAdminWalletRefunds = requestHandler({ methods: ["GET", "POST"], action: "admin-wallet-refunds", limit: 30 }, async (req, res, admin) => {
     if (req.method === "GET") {
       const cursor = parseWalletRefundCursor(req.query.cursor);
@@ -2064,5 +2261,5 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
-  return { nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminAgenda, nexaAdminPayments, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
+  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminAgenda, nexaAdminPayments, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
 };

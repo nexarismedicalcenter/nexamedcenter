@@ -859,6 +859,51 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
+  const nexaAdminPharmacyQuarantinedReturns = onRequest({ region: REGION, maxInstances: 10 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    try {
+      const admin = await requireNexaPharmacyAdmin(req, "admin-pharmacy-quarantined-returns-read", 60);
+      res.set("Cache-Control", "no-store, max-age=0");
+      const cursorId = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+      if (cursorId && (!/^[A-Za-z0-9_-]{10,200}$/.test(cursorId) || cursorId.includes("/"))) throw new ApiError(400, "invalid-quarantined-return-cursor", "Le repère des retours en quarantaine n’est pas valide.");
+      const collection = db.collection("pharmacyQuarantinedReturns");
+      let query = collection.orderBy("createdAt", "desc");
+      if (cursorId) {
+        const cursor = await collection.doc(cursorId).get();
+        if (!cursor.exists) throw new ApiError(400, "invalid-quarantined-return-cursor", "Le repère des retours a expiré. Actualisez la liste.");
+        query = query.startAfter(cursor);
+      }
+      const pageSize = 30;
+      const snapshot = await query.limit(pageSize + 1).get();
+      const hasMore = snapshot.docs.length > pageSize;
+      const page = snapshot.docs.slice(0, pageSize);
+      const returns = page.map((document) => {
+        const item = document.data() || {};
+        return {
+          id: document.id,
+          orderId: clean(item.orderId, 200),
+          orderNumber: clean(item.orderNumber, 80),
+          productId: clean(item.productId, 200),
+          productName: clean(item.productName, 180) || "Produit pharmacie",
+          providerUid: clean(item.providerUid, 128),
+          quantity: Number.isSafeInteger(item.quantity) && item.quantity > 0 ? item.quantity : 0,
+          status: clean(item.status, 30) || "QUARANTINED",
+          sellable: false,
+          reason: clean(item.reason, 500),
+          createdAt: isoDate(item.createdAt),
+        };
+      });
+      await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "pharmacy_quarantined_returns_listed", resultCount: returns.length, cursorUsed: Boolean(cursorId), createdAt: FieldValue.serverTimestamp() });
+      return res.status(200).json({ ok: true, returns, hasMore, nextCursor: hasMore && page.length ? page[page.length - 1].id : null });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA admin pharmacy quarantined returns failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-pharmacy-quarantined-returns-unavailable", "Les retours en quarantaine ne sont pas accessibles.");
+    }
+  });
+
   const nexaAdminPharmacyOrders = onRequest({ region: REGION, maxInstances: 10 }, async (req, res) => {
     if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
     if (req.method === "OPTIONS") return res.status(204).end();
@@ -869,13 +914,14 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     try {
       const admin = await requireNexaPharmacyAdmin(req, "admin-pharmacy-orders", 30);
       const body = getBody(req);
-      if (!body || Object.keys(body).some((key) => !["action", "cursor", "orderId", "from", "to"].includes(key))) {
+      if (!body || Object.keys(body).some((key) => !["action", "cursor", "orderId", "from", "to", "itemIndex", "quantity", "reason", "requestId"].includes(key))) {
         throw new ApiError(400, "invalid-pharmacy-order-request", "La demande de commande n’est pas valide.");
       }
       const action = clean(body.action, 20).toUpperCase();
-      if (!new Set(["LIST", "DETAIL"]).has(action)) throw new ApiError(400, "invalid-pharmacy-order-action", "L’action demandée n’est pas valide.");
+      if (!new Set(["LIST", "DETAIL", "RETURN_QUARANTINE"]).has(action)) throw new ApiError(400, "invalid-pharmacy-order-action", "L’action demandée n’est pas valide.");
       if ((action === "LIST" && body.orderId !== undefined) ||
-        (action === "DETAIL" && ["cursor", "from", "to"].some((key) => body[key] !== undefined))) {
+        (action === "DETAIL" && ["cursor", "from", "to", "itemIndex", "quantity", "reason", "requestId"].some((key) => body[key] !== undefined)) ||
+        (action === "RETURN_QUARANTINE" && ["cursor", "from", "to"].some((key) => body[key] !== undefined))) {
         throw new ApiError(400, "invalid-pharmacy-order-request", "Les champs ne correspondent pas à l’action demandée.");
       }
       res.set("Cache-Control", "no-store, max-age=0");
@@ -932,6 +978,8 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
             deliveryFee: safeAmount(order.deliveryFee, 100_000),
             currency: clean(order.currency, 8) || "HTG",
             refundRequired: order.refundRequired === true,
+            refundedAmount: safeAmount(order.refundedAmount),
+            refundedAmountMinor: Number.isSafeInteger(order.refundedAmountMinor) ? order.refundedAmountMinor : safeAmount(order.refundedAmount) * 100,
             refundStatus: clean(order.refundStatus, 40),
             refundMethod: clean(order.refundMethod, 40),
             requestedRefundMethod: clean(order.requestedRefundMethod, 40),
@@ -958,6 +1006,98 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       const orderId = clean(body.orderId, 200);
       if (!/^[A-Za-z0-9_-]{10,200}$/.test(orderId)) throw new ApiError(400, "invalid-pharmacy-order-id", "La référence de commande n’est pas valide.");
       const orderRef = db.collection("nexaOrders").doc(orderId);
+      if (action === "RETURN_QUARANTINE") {
+        const itemIndex = body.itemIndex;
+        const quantity = body.quantity;
+        const reason = clean(body.reason, 500);
+        const requestId = clean(body.requestId, 80);
+        if (!Number.isSafeInteger(itemIndex) || itemIndex < 0 || itemIndex > 19 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 20 ||
+          reason.length < 8 || !/^[A-Za-z0-9_-]{20,80}$/.test(requestId)) {
+          throw new ApiError(400, "invalid-pharmacy-return", "Choisissez une quantité valide et indiquez un motif d’au moins huit caractères.");
+        }
+        const returnId = createHash("sha256").update(`NEXA_PHARMACY_RETURN:${orderId}:${requestId}`).digest("hex");
+        const returnRef = db.collection("pharmacyQuarantinedReturns").doc(returnId);
+        const movementRef = db.collection("pharmacyStockMovements").doc(`${returnId}_movement`);
+        const auditRef = db.collection("adminAuditLogs").doc();
+        const outcome = await db.runTransaction(async (transaction) => {
+          const [orderSnapshot, priorReturnSnapshot] = await Promise.all([transaction.get(orderRef), transaction.get(returnRef)]);
+          if (!orderSnapshot.exists || orderSnapshot.get("kind") !== "pharmacy") throw new ApiError(404, "pharmacy-order-not-found", "La commande pharmacie est introuvable.");
+          const order = orderSnapshot.data() || {};
+          const priorReturn = priorReturnSnapshot.data() || {};
+          if (priorReturnSnapshot.exists) {
+            const sameRequest = priorReturn.orderId === orderId && priorReturn.itemIndex === itemIndex && priorReturn.quantity === quantity && priorReturn.reason === reason;
+            if (!sameRequest) throw new ApiError(409, "pharmacy-return-request-conflict", "Cette référence de retour a déjà été utilisée.");
+            return { alreadyProcessed: true, quantity, status: "QUARANTINED" };
+          }
+          if (order.status !== "COMPLETED" || order.paymentStatus !== "PAID" || order.settlementStatus !== "CONFIRMED") {
+            throw new ApiError(409, "pharmacy-return-not-eligible", "Seule une commande remise et réglée peut être enregistrée comme retour.");
+          }
+          if (!Array.isArray(order.items) || order.items.length > 20) throw new ApiError(409, "pharmacy-return-item-count-invalid", "Cette commande dépasse le nombre de lignes autorisé pour un retour admin.");
+          const items = [...order.items];
+          const line = items[itemIndex];
+          if (!line || typeof line !== "object" || Array.isArray(line)) throw new ApiError(404, "pharmacy-order-item-not-found", "L’article de la commande est introuvable.");
+          const orderedQuantity = Number.isSafeInteger(line.quantity) && line.quantity >= 1 && line.quantity <= 20 ? line.quantity : 0;
+          const alreadyReturned = Number.isSafeInteger(line.returnedQuantity) && line.returnedQuantity >= 0 ? line.returnedQuantity : 0;
+          if (!orderedQuantity || alreadyReturned + quantity > orderedQuantity) {
+            throw new ApiError(409, "pharmacy-return-exceeds-quantity", "La quantité retournée dépasse la quantité de cet article dans la commande.");
+          }
+          const productId = clean(line.productId, 200);
+          const providerUid = clean(order.providerUid, 128);
+          if (!/^[A-Za-z0-9_-]{10,200}$/.test(productId) || !providerUid) throw new ApiError(409, "pharmacy-return-source-invalid", "La ligne de commande ne contient pas de référence produit vérifiable.");
+          let remainingReturnQuantity = quantity;
+          const sourceLotAllocations = Array.isArray(line.reservedLots) ? line.reservedLots.slice(0, 20).flatMap((allocation) => {
+            const allocated = Number.isSafeInteger(allocation?.quantity) && allocation.quantity > 0 ? allocation.quantity : 0;
+            const returnedFromLot = Math.min(allocated, remainingReturnQuantity);
+            remainingReturnQuantity -= returnedFromLot;
+            return returnedFromLot > 0 ? [{ lotNumber: clean(allocation?.lotNumber, 80), quantity: returnedFromLot }] : [];
+          }) : [];
+          items[itemIndex] = { ...line, returnedQuantity: alreadyReturned + quantity };
+          const now = FieldValue.serverTimestamp();
+          transaction.update(orderRef, { items, updatedAt: now });
+          transaction.create(returnRef, {
+            orderId,
+            orderNumber: clean(order.orderNumber, 80) || `NMC-PH-${orderId.slice(-8).toUpperCase()}`,
+            itemIndex,
+            productId,
+            providerUid,
+            productName: clean(line.name, 180) || "Produit pharmacie",
+            quantity,
+            status: "QUARANTINED",
+            sellable: false,
+            reason,
+            requestId,
+            sourceLotAllocations,
+            createdByUid: admin.uid,
+            createdAt: now,
+          });
+          transaction.create(movementRef, {
+            productId,
+            providerUid,
+            orderId,
+            movementType: "CUSTOMER_RETURN_QUARANTINE",
+            direction: "NONE",
+            quantity,
+            actorUid: admin.uid,
+            reason,
+            sellable: false,
+            quarantineRecordId: returnId,
+            createdAt: now,
+          });
+          transaction.create(auditRef, {
+            actorUid: admin.uid,
+            action: "pharmacy_customer_return_quarantined",
+            resource: returnRef.path,
+            orderId,
+            productId,
+            quantity,
+            reason,
+            sellable: false,
+            createdAt: now,
+          });
+          return { alreadyProcessed: false, quantity, status: "QUARANTINED" };
+        });
+        return res.status(200).json({ ok: true, orderId, ...outcome, stockRestocked: false });
+      }
       const orderSnapshot = await orderRef.get();
       if (!orderSnapshot.exists || orderSnapshot.get("kind") !== "pharmacy") throw new ApiError(404, "pharmacy-order-not-found", "La commande pharmacie est introuvable.");
       const order = orderSnapshot.data() || {};
@@ -993,16 +1133,21 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       }).sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt))).slice(-50);
       const amount = safeAmount(order.amount);
       const transactionFee = safeAmount(order.transactionFee);
-      const items = (Array.isArray(order.items) ? order.items : []).slice(0, 20).flatMap((raw) => {
+      const items = (Array.isArray(order.items) ? order.items : []).slice(0, 20).flatMap((raw, lineIndex) => {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
         const quantity = Number.isSafeInteger(raw.quantity) && raw.quantity >= 1 && raw.quantity <= 20 ? raw.quantity : 0;
         const unitPrice = safeAmount(raw.unitPrice ?? raw.price);
+        const returnedQuantity = Number.isSafeInteger(raw.returnedQuantity) && raw.returnedQuantity >= 0 ? Math.min(raw.returnedQuantity, quantity) : 0;
         return [{
+          lineIndex,
+          productId: clean(raw.productId, 200),
           name: clean(raw.name, 180) || "Produit pharmacie",
           dci: clean(raw.dci, 180),
           dosage: clean(raw.dosage, 120),
           pharmaceuticalForm: clean(raw.pharmaceuticalForm, 100),
           quantity,
+          returnedQuantity,
+          returnableQuantity: Math.max(0, quantity - returnedQuantity),
           unitPrice,
           lineTotal: safeAmount(raw.lineTotal) || unitPrice * quantity,
           prescriptionRequired: raw.prescriptionRequired === true,
@@ -1048,6 +1193,8 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
           deliveryFee: safeAmount(order.deliveryFee, 100_000),
           currency: clean(order.currency, 8) || "HTG",
           refundRequired: order.refundRequired === true,
+            refundedAmount: safeAmount(order.refundedAmount),
+            refundedAmountMinor: Number.isSafeInteger(order.refundedAmountMinor) ? order.refundedAmountMinor : safeAmount(order.refundedAmount) * 100,
           refundStatus: clean(order.refundStatus, 40),
           refundMethod: clean(order.refundMethod, 40),
           requestedRefundMethod: clean(order.requestedRefundMethod, 40),
@@ -1132,7 +1279,7 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
           serviceAmountMinor += serviceAmount * 100;
           transactionFeeMinor += fee * 100;
           totalChargedMinor += total * 100;
-          if (order.refundStatus === "COMPLETED") {
+          if (safeAmount(order.refundedAmount) > 0) {
             const refundAmount = Number.isSafeInteger(order.refundedAmount) && order.refundedAmount > 0 ? order.refundedAmount : 0;
             const refundMethod = clean(order.refundMethod, 32).toUpperCase() || "UNSPECIFIED";
             refundedServiceAmountMinor += refundAmount * 100;
@@ -1174,5 +1321,5 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
-  return { nexaAdminPharmacyProducts, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
+  return { nexaAdminPharmacyProducts, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
 };

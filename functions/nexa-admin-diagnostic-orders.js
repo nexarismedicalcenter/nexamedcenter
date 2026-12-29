@@ -111,6 +111,7 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
         const amount = safeAmount(data.amount);
         const transactionFee = safeAmount(data.transactionFee);
         return {
+          id: document.id,
           orderNumber: cleanText(data.orderNumber, 80) || "Référence indisponible",
           kind: cleanText(data.kind, 20),
           providerName: cleanText(data.providerName, 120) || "Partenaire NEXA",
@@ -120,6 +121,10 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
           paymentMethod: cleanText(data.paymentMethod, 30) || "UNKNOWN",
           itemCount: Array.isArray(data.items) ? data.items.length : 0,
           amount,
+          refundedAmount: safeAmount(data.refundedAmount),
+          refundedAmountMinor: Number.isSafeInteger(data.refundedAmountMinor) ? data.refundedAmountMinor : safeAmount(data.refundedAmount) * 100,
+          refundStatus: cleanText(data.refundStatus, 40),
+          refundMethod: cleanText(data.refundMethod, 40),
           transactionFee,
           totalAmount: safeAmount(data.totalAmount) || amount + transactionFee,
           currency: "HTG",
@@ -213,7 +218,7 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
             serviceAmountTotal += amount;
             transactionFeeTotal += fee;
             totalCharged += total;
-            if (cleanText(order.refundStatus, 40).toUpperCase() === "COMPLETED") {
+            if (safeAmount(order.refundedAmount) > 0) {
               const refundAmount = safeAmount(order.refundedAmount);
               const refundMethod = cleanText(order.refundMethod, 32).toUpperCase() || "UNSPECIFIED";
               refundedServiceAmount += refundAmount;
