@@ -904,6 +904,102 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
+  const nexaAdminPharmacyIncidents = onRequest({ region: REGION, maxInstances: 10 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (!["GET", "POST"].includes(req.method)) { res.set("Allow", "GET, POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    if (req.method === "POST" && ((Number(req.get("Content-Length")) || 0) > 16_384 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 16_384))) {
+      return fail(res, 413, "request-too-large", "La demande d’incident est trop volumineuse.");
+    }
+    try {
+      const admin = await requireNexaPharmacyAdmin(req, req.method === "GET" ? "admin-pharmacy-incidents-read" : "admin-pharmacy-incidents-update", req.method === "GET" ? 60 : 30);
+      res.set("Cache-Control", "no-store, max-age=0");
+      const collection = db.collection("pharmacyIncidents");
+      if (req.method === "GET") {
+        const cursorId = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+        if (cursorId && (!/^[A-Za-z0-9_-]{10,200}$/.test(cursorId) || cursorId.includes("/"))) throw new ApiError(400, "invalid-pharmacy-incident-cursor", "Le repère des incidents n’est pas valide.");
+        let query = collection.orderBy("createdAt", "desc");
+        if (cursorId) {
+          const cursor = await collection.doc(cursorId).get();
+          if (!cursor.exists) throw new ApiError(400, "invalid-pharmacy-incident-cursor", "Le repère des incidents a expiré. Actualisez la liste.");
+          query = query.startAfter(cursor);
+        }
+        const pageSize = 30;
+        const snapshot = await query.limit(pageSize + 1).get();
+        const hasMore = snapshot.docs.length > pageSize;
+        const page = snapshot.docs.slice(0, pageSize);
+        const incidents = page.map((document) => {
+          const item = document.data() || {};
+          return {
+            id: document.id,
+            title: clean(item.title, 160),
+            type: clean(item.type, 40),
+            description: clean(item.description, 1_200),
+            orderId: clean(item.orderId, 200),
+            orderNumber: clean(item.orderNumber, 80),
+            status: clean(item.status, 30) || "open",
+            notes: Array.isArray(item.notes) ? item.notes.slice(-20).map((note) => ({ text: clean(note?.text, 800), createdAt: isoDate(note?.createdAt) })).filter((note) => note.text) : [],
+            createdAt: isoDate(item.createdAt),
+            updatedAt: isoDate(item.updatedAt),
+          };
+        });
+        await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "pharmacy_incidents_listed", resultCount: incidents.length, cursorUsed: Boolean(cursorId), createdAt: FieldValue.serverTimestamp() });
+        return res.status(200).json({ ok: true, incidents, hasMore, nextCursor: hasMore && page.length ? page[page.length - 1].id : null });
+      }
+
+      const body = getBody(req);
+      if (!body || typeof body.action !== "string") throw new ApiError(400, "invalid-pharmacy-incident-request", "La demande d’incident n’est pas valide.");
+      const action = clean(body.action, 20).toUpperCase();
+      if (action === "CREATE") {
+        if (Object.keys(body).some((key) => !["action", "title", "type", "description", "orderId"].includes(key))) throw new ApiError(400, "invalid-pharmacy-incident-request", "Les champs de création ne sont pas valides.");
+        const title = clean(body.title, 160);
+        const type = clean(body.type, 40).toLowerCase();
+        const description = clean(body.description, 1_200);
+        const orderId = clean(body.orderId, 200);
+        const allowedTypes = new Set(["order_dispute", "payment_dispute", "missing_product", "order_error", "refund_error", "other"]);
+        if (!title || !allowedTypes.has(type) || description.length < 10 || (orderId && !/^[A-Za-z0-9_-]{10,200}$/.test(orderId))) {
+          throw new ApiError(400, "invalid-pharmacy-incident", "Indiquez un titre, un type, une description opérationnelle d’au moins dix caractères et une référence de commande valide si nécessaire.");
+        }
+        let orderNumber = "";
+        if (orderId) {
+          const orderSnapshot = await db.collection("nexaOrders").doc(orderId).get();
+          if (!orderSnapshot.exists || orderSnapshot.get("kind") !== "pharmacy") throw new ApiError(404, "pharmacy-order-not-found", "La commande NEXA associée est introuvable.");
+          orderNumber = clean(orderSnapshot.get("orderNumber"), 80);
+        }
+        const incidentRef = collection.doc();
+        const now = FieldValue.serverTimestamp();
+        await incidentRef.create({ title, type, description, orderId: orderId || null, orderNumber: orderNumber || null, status: "open", notes: [], createdByUid: admin.uid, createdAt: now, updatedAt: now });
+        await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "pharmacy_incident_created", resource: incidentRef.path, incidentType: type, hasOrder: Boolean(orderId), createdAt: FieldValue.serverTimestamp() });
+        return res.status(201).json({ ok: true, incidentId: incidentRef.id, status: "open" });
+      }
+
+      if (action !== "UPDATE" || Object.keys(body).some((key) => !["action", "incidentId", "status", "note"].includes(key))) throw new ApiError(400, "invalid-pharmacy-incident-request", "L’action et les champs d’incident ne sont pas valides.");
+      const incidentId = clean(body.incidentId, 200);
+      const status = clean(body.status, 30).toLowerCase();
+      const note = clean(body.note, 800);
+      if (!/^[A-Za-z0-9_-]{10,200}$/.test(incidentId) || !["open", "in_analysis", "resolved", "closed"].includes(status) || note.length < 5) {
+        throw new ApiError(400, "invalid-pharmacy-incident-update", "Choisissez un statut et une note de suivi d’au moins cinq caractères.");
+      }
+      const incidentRef = collection.doc(incidentId);
+      const auditRef = db.collection("adminAuditLogs").doc();
+      await db.runTransaction(async (transaction) => {
+        const incidentSnapshot = await transaction.get(incidentRef);
+        if (!incidentSnapshot.exists) throw new ApiError(404, "pharmacy-incident-not-found", "Cet incident n’existe pas.");
+        const incident = incidentSnapshot.data() || {};
+        const notes = Array.isArray(incident.notes) ? incident.notes.slice(-49) : [];
+        const now = new Date().toISOString();
+        notes.push({ text: note, actorUid: admin.uid, createdAt: now });
+        transaction.update(incidentRef, { status, notes, updatedByUid: admin.uid, updatedAt: FieldValue.serverTimestamp() });
+        transaction.create(auditRef, { actorUid: admin.uid, action: "pharmacy_incident_updated", resource: incidentRef.path, status, createdAt: FieldValue.serverTimestamp() });
+      });
+      return res.status(200).json({ ok: true, incidentId, status });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA admin pharmacy incidents failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-pharmacy-incidents-unavailable", "Les incidents pharmacie ne sont pas accessibles.");
+    }
+  });
+
   const nexaAdminPharmacyOrders = onRequest({ region: REGION, maxInstances: 10 }, async (req, res) => {
     if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
     if (req.method === "OPTIONS") return res.status(204).end();
@@ -1321,5 +1417,5 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
-  return { nexaAdminPharmacyProducts, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
+  return { nexaAdminPharmacyProducts, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
 };
