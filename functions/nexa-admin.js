@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { AggregateField, FieldPath, Timestamp } = require("firebase-admin/firestore");
+const { FieldPath, Timestamp } = require("firebase-admin/firestore");
 const { onRequest } = require("firebase-functions/v2/https");
 const { parseNexaLocalDateRange } = require("./nexa-admin-date");
 
@@ -1954,46 +1954,59 @@ module.exports = function createNexaAdminFunctions(dependencies) {
 
     const fromIso = period.fromDate.toISOString();
     const untilIso = period.toExclusiveDate.toISOString();
-    const appointments = db.collection("appointments");
-    const periodQuery = appointments.where("startsAt", ">=", fromIso).where("startsAt", "<", untilIso);
-    const count = async (query) => (await query.count().get()).data().count;
-    const noShowStatuses = [
-      "NO_SHOW",
-      "PROVIDER_NO_SHOW_REFUND_REQUIRED",
-      "PROVIDER_NO_SHOW_CASH_REFUND_REQUESTED",
-      "PATIENT_NO_SHOW_RETAINED",
-      "NEXA_RETAINED_NO_SHOW",
-    ];
-    const paidQuery = periodQuery.where("paymentStatus", "==", "PAID");
-    const [total, confirmed, completed, cancelled, noShow, paid, serviceAmountResult, feeAmountResult] = await Promise.all([
-      count(periodQuery),
-      count(periodQuery.where("status", "in", ["CONFIRMED", "DOCTOR_ACCEPTED", "IN_PROGRESS"])),
-      count(periodQuery.where("status", "==", "COMPLETED")),
-      count(periodQuery.where("status", "in", ["CANCELLED", "DOCTOR_REFUSED"])),
-      count(periodQuery.where("status", "in", noShowStatuses)),
-      count(paidQuery),
-      paidQuery.aggregate({ total: AggregateField.sum("amount") }).get(),
-      paidQuery.aggregate({ total: AggregateField.sum("transactionFee") }).get(),
-    ]);
-    const serviceRevenue = Number(serviceAmountResult.data().total) || 0;
-    const transactionFees = Number(feeAmountResult.data().total) || 0;
-    if (![total, confirmed, completed, cancelled, noShow, paid, serviceRevenue, transactionFees].every(Number.isFinite) ||
-      ![serviceRevenue, transactionFees].every((amount) => Number.isSafeInteger(amount) && amount >= 0) ||
-      !Number.isSafeInteger(serviceRevenue + transactionFees)) {
-      throw new ApiError(503, "consultation-summary-unavailable", "La synthèse des consultations ne peut pas être calculée de façon fiable.");
-    }
+    const pageSize = 500;
+    let cursor = null;
     const summary = {
-      total,
-      confirmed,
-      completed,
-      cancelled,
-      noShow,
-      paid,
-      serviceRevenue,
-      transactionFees,
-      paidTotal: serviceRevenue + transactionFees,
+      total: 0,
+      confirmed: 0,
+      completed: 0,
+      cancelled: 0,
+      noShow: 0,
+      paid: 0,
+      serviceRevenue: 0,
+      transactionFees: 0,
+      paidTotal: 0,
       currency: "HTG",
     };
+    while (true) {
+      let query = db.collection("appointments")
+        .where("startsAt", ">=", fromIso)
+        .where("startsAt", "<", untilIso)
+        .orderBy("startsAt", "asc")
+        .orderBy(FieldPath.documentId(), "asc")
+        .select("startsAt", "status", "paymentStatus", "amount", "transactionFee", "currency")
+        .limit(pageSize);
+      if (cursor) query = query.startAfter(cursor);
+      const page = await query.get();
+      if (!page.size) break;
+      for (const document of page.docs) {
+        const source = document.data() || {};
+        const status = String(source.status || "").toUpperCase();
+        summary.total += 1;
+        if (["CONFIRMED", "DOCTOR_ACCEPTED", "IN_PROGRESS"].includes(status)) summary.confirmed += 1;
+        if (status === "COMPLETED") summary.completed += 1;
+        if (["CANCELLED", "DOCTOR_REFUSED"].includes(status)) summary.cancelled += 1;
+        if (status.includes("NO_SHOW")) summary.noShow += 1;
+        if (String(source.paymentStatus || "").toUpperCase() === "PAID") {
+          const currency = String(source.currency || "HTG").toUpperCase();
+          if (currency !== "HTG") throw new ApiError(503, "consultation-summary-currency-mismatch", "La synthèse ne peut pas additionner plusieurs devises.");
+          const serviceAmount = Number.isSafeInteger(source.amount) && source.amount >= 0 ? source.amount : 0;
+          const transactionFee = Number.isSafeInteger(source.transactionFee) && source.transactionFee >= 0 ? source.transactionFee : 0;
+          if (!Number.isSafeInteger(summary.serviceRevenue + serviceAmount) || !Number.isSafeInteger(summary.transactionFees + transactionFee)) {
+            throw new ApiError(503, "consultation-summary-unavailable", "La synthèse des consultations ne peut pas être calculée de façon fiable.");
+          }
+          summary.paid += 1;
+          summary.serviceRevenue += serviceAmount;
+          summary.transactionFees += transactionFee;
+        }
+      }
+      if (page.size < pageSize) break;
+      cursor = page.docs[page.docs.length - 1];
+    }
+    summary.paidTotal = summary.serviceRevenue + summary.transactionFees;
+    if (!Number.isSafeInteger(summary.paidTotal)) {
+      throw new ApiError(503, "consultation-summary-unavailable", "La synthèse des consultations ne peut pas être calculée de façon fiable.");
+    }
     await db.collection("adminAuditLogs").doc().create({
       actorUid: admin.uid,
       action: "admin_consultation_summary_viewed",
