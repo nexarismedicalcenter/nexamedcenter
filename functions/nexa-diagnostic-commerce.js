@@ -173,14 +173,16 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
         const providerSnapshot = await transaction.get(providerRef);
         if (!providerSnapshot.exists || providerSnapshot.get("type") !== providerType || providerSnapshot.get("status") !== "verified" || providerSnapshot.get("publiclyListed") !== true) throw new ApiError(409, "diagnostic-provider-unavailable", "Ce centre n’est plus disponible sur NEXA.");
         const feePolicy = await getTransactionFeePolicy(providerType);
-        const needsPrescription = offers.some((offer) => offer.requiresPrescription === true);
+        const serviceRequiresPrescription = diagnosticSettingsSnapshot.get(providerType === "laboratory" ? "laboratoryRequiresPrescription" : "imagingRequiresPrescription") === true;
+        const effectiveOffers = offers.map((offer) => ({ ...offer, requiresPrescription: offer.requiresPrescription === true || serviceRequiresPrescription }));
+        const needsPrescription = effectiveOffers.some((offer) => offer.requiresPrescription === true);
         const prescription = prescriptionSnapshot?.exists ? prescriptionSnapshot.data() || {} : null;
         if ((needsPrescription || prescriptionId) && (!prescription || prescription.patientUid !== user.uid || prescription.status !== "VALIDATED")) throw new ApiError(403, "valid-prescription-required", "Une ordonnance NEXA validée vous appartenant est requise.");
         if (prescription && prescriptionExpired(prescription.expiresAt)) throw new ApiError(409, "prescription-expired", "Cette ordonnance a expiré.");
         const availableLines = prescription ? prescriptionLines(prescription, providerType) : [];
         const usedPrescriptionLines = new Set();
         let subtotal = 0;
-        const items = offers.map((offer, index) => {
+        const items = effectiveOffers.map((offer, index) => {
           const name = clean(offer.name, 180);
           const price = typeof offer.price === "number" ? offer.price : Number.NaN;
           if (!name || !Number.isSafeInteger(price) || price < 0 || price > 10_000_000) throw new ApiError(409, "diagnostic-offer-invalid", "Le nom ou le prix d’une offre doit être corrigé par le centre.");
@@ -221,6 +223,7 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
           providerAddress: clean(profile.address, 200), providerPhone: clean(profile.publicPhone, 30),
           providerDepartment: clean(profile.department, 80), providerCommune: clean(profile.commune, 80),
           items, ...(prescriptionId ? { prescriptionId } : {}), subtotal, amount: subtotal,
+          patientInstructions: clean(diagnosticSettingsSnapshot.get(providerType === "laboratory" ? "laboratoryPatientInstructions" : "imagingPatientInstructions"), 2_000),
           transactionFee: amounts.feeAmount, transactionFeeRateBps: amounts.feeRateBps,
           transactionFeeRecipient: amounts.feeRecipient, totalAmount: amounts.totalAmount, currency: "HTG",
           paymentMethod: freeOrder ? "FREE" : "MONCASH", paymentStatus: freeOrder ? "FREE" : "PENDING",

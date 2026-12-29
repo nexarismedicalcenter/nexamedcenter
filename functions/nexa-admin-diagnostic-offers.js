@@ -236,19 +236,63 @@ module.exports = function createNexaAdminDiagnosticOfferFunctions(dependencies) 
       if (req.method === "GET") {
         const snapshot = await settingsRef.get();
         const data = snapshot.exists ? snapshot.data() || {} : {};
-        const settings = { laboratoryEnabled: data.laboratoryEnabled !== false, imagingEnabled: data.imagingEnabled !== false };
+        const settings = {
+          laboratoryEnabled: data.laboratoryEnabled !== false,
+          imagingEnabled: data.imagingEnabled !== false,
+          laboratoryRequiresPrescription: data.laboratoryRequiresPrescription === true,
+          imagingRequiresPrescription: data.imagingRequiresPrescription === true,
+          laboratoryPatientInstructions: cleanText(data.laboratoryPatientInstructions, 2_000),
+          imagingPatientInstructions: cleanText(data.imagingPatientInstructions, 2_000),
+        };
         await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "diagnostic_service_settings_viewed", createdAt: FieldValue.serverTimestamp() });
         return res.status(200).json({ ok: true, settings });
       }
 
       const body = requestBody(req);
-      if (!body || Object.keys(body).sort().join(",") !== "action,imagingEnabled,laboratoryEnabled" || body.action !== "SAVE" || typeof body.laboratoryEnabled !== "boolean" || typeof body.imagingEnabled !== "boolean") {
-        throw new ApiError(400, "invalid-diagnostic-settings", "Les états des services laboratoire et imagerie doivent être indiqués.");
+      const keyList = body && typeof body === "object" ? Object.keys(body).sort().join(",") : "";
+      const legacyKeys = "action,imagingEnabled,laboratoryEnabled";
+      const expectedKeys = "action,imagingEnabled,imagingPatientInstructions,imagingRequiresPrescription,laboratoryEnabled,laboratoryPatientInstructions,laboratoryRequiresPrescription";
+      const legacyRequest = keyList === legacyKeys;
+      if (!body || (keyList !== legacyKeys && keyList !== expectedKeys) || body.action !== "SAVE" ||
+        typeof body.laboratoryEnabled !== "boolean" || typeof body.imagingEnabled !== "boolean" ||
+        (!legacyRequest && (typeof body.laboratoryRequiresPrescription !== "boolean" || typeof body.imagingRequiresPrescription !== "boolean" ||
+          typeof body.laboratoryPatientInstructions !== "string" || body.laboratoryPatientInstructions.length > 2_000 ||
+          typeof body.imagingPatientInstructions !== "string" || body.imagingPatientInstructions.length > 2_000))) {
+        throw new ApiError(400, "invalid-diagnostic-settings", "Vérifiez la disponibilité, les exigences d’ordonnance et les consignes des deux services.");
       }
-      const settings = { laboratoryEnabled: body.laboratoryEnabled, imagingEnabled: body.imagingEnabled, updatedByUid: admin.uid, updatedAt: FieldValue.serverTimestamp() };
+      const previousSnapshot = await settingsRef.get();
+      const previous = previousSnapshot.exists ? previousSnapshot.data() || {} : {};
+      const settings = {
+        laboratoryEnabled: body.laboratoryEnabled,
+        imagingEnabled: body.imagingEnabled,
+        laboratoryRequiresPrescription: legacyRequest ? previous.laboratoryRequiresPrescription === true : body.laboratoryRequiresPrescription,
+        imagingRequiresPrescription: legacyRequest ? previous.imagingRequiresPrescription === true : body.imagingRequiresPrescription,
+        laboratoryPatientInstructions: legacyRequest ? cleanText(previous.laboratoryPatientInstructions, 2_000) : cleanText(body.laboratoryPatientInstructions, 2_000),
+        imagingPatientInstructions: legacyRequest ? cleanText(previous.imagingPatientInstructions, 2_000) : cleanText(body.imagingPatientInstructions, 2_000),
+        updatedByUid: admin.uid,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
       await settingsRef.set(settings);
-      await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "diagnostic_service_settings_updated", resource: settingsRef.path, laboratoryEnabled: body.laboratoryEnabled, imagingEnabled: body.imagingEnabled, createdAt: FieldValue.serverTimestamp() });
-      return res.status(200).json({ ok: true, settings: { laboratoryEnabled: body.laboratoryEnabled, imagingEnabled: body.imagingEnabled } });
+      await db.collection("adminAuditLogs").doc().create({
+        actorUid: admin.uid,
+        action: "diagnostic_service_settings_updated",
+        resource: settingsRef.path,
+        laboratoryEnabled: body.laboratoryEnabled,
+        imagingEnabled: body.imagingEnabled,
+        laboratoryRequiresPrescription: body.laboratoryRequiresPrescription,
+        imagingRequiresPrescription: body.imagingRequiresPrescription,
+        laboratoryInstructionsLength: settings.laboratoryPatientInstructions.length,
+        imagingInstructionsLength: settings.imagingPatientInstructions.length,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({ ok: true, settings: {
+        laboratoryEnabled: settings.laboratoryEnabled,
+        imagingEnabled: settings.imagingEnabled,
+        laboratoryRequiresPrescription: settings.laboratoryRequiresPrescription,
+        imagingRequiresPrescription: settings.imagingRequiresPrescription,
+        laboratoryPatientInstructions: settings.laboratoryPatientInstructions,
+        imagingPatientInstructions: settings.imagingPatientInstructions,
+      } });
     } catch (error) {
       if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
       logger.error("NEXA diagnostic service settings failed", { errorName: error instanceof Error ? error.name : "unknown-error" });

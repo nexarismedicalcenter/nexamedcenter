@@ -38,6 +38,8 @@ module.exports = function createNexaDiagnosticCatalogFunctions(dependencies) {
       const serviceSettingsSnapshot = await db.collection("nexaAdminSettings").doc("diagnosticServices").get();
       const serviceSettings = serviceSettingsSnapshot.exists ? serviceSettingsSnapshot.data() || {} : {};
       const enabled = (type) => serviceSettings[type === "laboratory" ? "laboratoryEnabled" : "imagingEnabled"] !== false;
+      const requiresPrescription = (type) => serviceSettings[type === "laboratory" ? "laboratoryRequiresPrescription" : "imagingRequiresPrescription"] === true;
+      const patientInstructions = (type) => clean(serviceSettings[type === "laboratory" ? "laboratoryPatientInstructions" : "imagingPatientInstructions"], 2_000);
       if (requestedType && !enabled(requestedType)) return res.status(200).json({ ok: true, offers: [], hasMore: false, nextCursor: null });
       if (!requestedType && !enabled("laboratory") && !enabled("imaging")) return res.status(200).json({ ok: true, offers: [], hasMore: false, nextCursor: null });
       const offersQuery = db.collection("diagnosticOffers")
@@ -103,7 +105,8 @@ module.exports = function createNexaDiagnosticCatalogFunctions(dependencies) {
           resultDelay: clean(offer.resultDelay, 160),
           instructions: clean(offer.instructions, 1200),
           price: Number.isSafeInteger(price) && price >= 0 ? price : null,
-          requiresPrescription: offer.requiresPrescription === true,
+          requiresPrescription: offer.requiresPrescription === true || requiresPrescription(providerType),
+          serviceInstructions: patientInstructions(providerType),
           appointmentRequired: offer.appointmentRequired === true,
           homeSampling: offer.homeSampling === true,
         }];

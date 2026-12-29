@@ -1094,9 +1094,13 @@ function renderDiagnosticOffer(offer) {
   }
 
   const instructions = [offer.preparation, offer.precautions, offer.instructions].filter(Boolean);
-  if (instructions.length) {
+  if (instructions.length || offer.serviceInstructions) {
     const detailsBlock = element("details", "nexa-catalog-offer__more");
     detailsBlock.append(element("summary", "", "Préparation et consignes"));
+    if (offer.serviceInstructions) {
+      detailsBlock.append(element("strong", "", "Consignes générales du service"));
+      detailsBlock.append(element("p", "", offer.serviceInstructions));
+    }
     instructions.forEach((text) => detailsBlock.append(element("p", "", text)));
     card.append(detailsBlock);
   }
