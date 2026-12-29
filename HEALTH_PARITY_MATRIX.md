@@ -1,8 +1,8 @@
 # Cartographie de parité Smart Cut Health → NEXA
 
-## Accès d’équipe pharmacie NEXA — local
+## Accès d’équipe pharmacie NEXA — publié le 29 décembre 2026
 
-`nexaAdminDashboardAccess` et `nexaAdminPharmacyStaffRoles` ajoutent un rôle NEXA `pharmacy_admin`, administré uniquement par un UID principal de `NEXA_ADMIN_UIDS`. L’attribution vérifie un UID Firebase Authentication existant et actif; suspension et révocation retirent immédiatement l’accès serveur. Le rôle ouvre les seules fonctions et sections d’administration pharmacie, sans accès aux remboursements, aux finances générales, aux dossiers cliniques ou aux autres pôles. Les anciens `platformRoles` Smart Cut ne sont ni lus ni copiés. Les contrôles locaux ciblés passent; le déploiement backend et Pages ainsi que la vérification de session restent à faire.
+`nexaAdminDashboardAccess` et `nexaAdminPharmacyStaffRoles` ajoutent un rôle NEXA `pharmacy_admin`, administré uniquement par un UID principal de `NEXA_ADMIN_UIDS`. L’attribution vérifie un UID Firebase Authentication existant et actif; suspension et révocation retirent immédiatement l’accès serveur. Le rôle ouvre les seules fonctions et sections d’administration pharmacie, sans accès aux remboursements, aux finances générales, aux dossiers cliniques ou aux autres pôles. Les anciens `platformRoles` Smart Cut ne sont ni lus ni copiés. Le backend `f987bd6` est déployé dans `nexaris-1339d`; les deux nouvelles fonctions et une route pharmacie refusent les appels anonymes (`401`). Le dashboard `d664b61` a été publié par le workflow Pages `52621236775` (succès); la page, `admin.js` et `pharmacy-staff-admin.js` répondent HTTP 200. Aucun rôle n’a été attribué. La vérification avec une session admin autorisée reste à faire.
 
 ## Synthèse admin des consultations — 29 décembre 2026
 
