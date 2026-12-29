@@ -869,25 +869,40 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     try {
       const admin = await requireNexaPharmacyAdmin(req, "admin-pharmacy-orders", 30);
       const body = getBody(req);
-      if (!body || Object.keys(body).some((key) => !["action", "cursor", "orderId"].includes(key))) {
+      if (!body || Object.keys(body).some((key) => !["action", "cursor", "orderId", "from", "to"].includes(key))) {
         throw new ApiError(400, "invalid-pharmacy-order-request", "La demande de commande n’est pas valide.");
       }
       const action = clean(body.action, 20).toUpperCase();
       if (!new Set(["LIST", "DETAIL"]).has(action)) throw new ApiError(400, "invalid-pharmacy-order-action", "L’action demandée n’est pas valide.");
-      if ((action === "LIST" && body.orderId !== undefined) || (action === "DETAIL" && body.cursor !== undefined)) {
+      if ((action === "LIST" && body.orderId !== undefined) ||
+        (action === "DETAIL" && ["cursor", "from", "to"].some((key) => body[key] !== undefined))) {
         throw new ApiError(400, "invalid-pharmacy-order-request", "Les champs ne correspondent pas à l’action demandée.");
       }
       res.set("Cache-Control", "no-store, max-age=0");
 
       if (action === "LIST") {
+        if ((body.from !== undefined && typeof body.from !== "string") || (body.to !== undefined && typeof body.to !== "string")) {
+          throw new ApiError(400, "invalid-pharmacy-order-period", "La période sélectionnée n’est pas valide.");
+        }
+        const fromValue = typeof body.from === "string" ? body.from : "";
+        const toValue = typeof body.to === "string" ? body.to : "";
+        const period = fromValue || toValue ? parseNexaLocalDateRange(fromValue, toValue) : null;
+        if ((fromValue || toValue) && !period) {
+          throw new ApiError(400, "invalid-pharmacy-order-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
+        }
         const cursorId = clean(body.cursor, 200);
         if (body.cursor !== undefined && (!/^[A-Za-z0-9_-]{10,200}$/.test(cursorId) || cursorId.includes("/"))) {
           throw new ApiError(400, "invalid-pharmacy-order-cursor", "Le repère de pagination n’est pas valide.");
         }
         let query = db.collection("nexaOrders").where("kind", "==", "pharmacy").orderBy("createdAt", "desc");
+        if (period) {
+          query = query.where("createdAt", ">=", period.fromDate).where("createdAt", "<", period.toExclusiveDate);
+        }
         if (cursorId) {
           const cursor = await db.collection("nexaOrders").doc(cursorId).get();
-          if (!cursor.exists || cursor.get("kind") !== "pharmacy" || !cursor.get("createdAt")) {
+          const createdAt = cursor.exists ? timestampMillis(cursor.get("createdAt")) : Number.NaN;
+          if (!cursor.exists || cursor.get("kind") !== "pharmacy" || !Number.isFinite(createdAt) ||
+            (period && (createdAt < period.fromDate.getTime() || createdAt >= period.toExclusiveDate.getTime()))) {
             throw new ApiError(400, "invalid-pharmacy-order-cursor", "Le repère ne correspond pas à cette file. Actualisez les commandes.");
           }
           query = query.startAfter(cursor);
@@ -928,9 +943,16 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
           action: "pharmacy_orders_listed",
           resultCount: orders.length,
           cursorUsed: Boolean(cursorId),
+          ...(period ? { periodFrom: period.fromDate, periodTo: period.toDate, timeZone: period.timeZone } : {}),
           createdAt: FieldValue.serverTimestamp(),
         });
-        return res.status(200).json({ ok: true, orders, hasMore, nextCursor: hasMore && page.length ? page[page.length - 1].id : null });
+        return res.status(200).json({
+          ok: true,
+          orders,
+          hasMore,
+          nextCursor: hasMore && page.length ? page[page.length - 1].id : null,
+          period: period ? { from: period.from, to: period.to, timeZone: period.timeZone } : null,
+        });
       }
 
       const orderId = clean(body.orderId, 200);
