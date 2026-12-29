@@ -81,6 +81,35 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
         res.set("Cache-Control", "no-store, max-age=0");
         return res.status(200).json({ ok: true, orderId, timeline });
       }
+      if (action === "DETAILS") {
+        if (["type", "cursor", "from", "to"].some((key) => body[key] !== undefined)) {
+          throw new ApiError(400, "invalid-request", "Les champs de détail ne correspondent pas à l’action demandée.");
+        }
+        const orderId = cleanText(body.orderId, 200);
+        if (!/^[A-Za-z0-9_-]{10,200}$/.test(orderId)) throw new ApiError(400, "invalid-order-id", "La référence de commande n’est pas valide.");
+        const orderSnapshot = await db.collection("nexaOrders").doc(orderId).get();
+        if (!orderSnapshot.exists || !ORDER_KINDS.has(String(orderSnapshot.get("kind") || ""))) {
+          throw new ApiError(404, "diagnostic-order-not-found", "La commande diagnostique est introuvable.");
+        }
+        const sourceItems = Array.isArray(orderSnapshot.get("items")) ? orderSnapshot.get("items") : [];
+        const items = sourceItems.slice(0, 10).map((item, index) => ({
+          number: index + 1,
+          name: cleanText(item?.name, 180) || "Examen sans nom",
+          category: cleanText(item?.category, 120),
+          amount: safeAmount(item?.lineTotal ?? item?.price),
+          resultStatus: cleanText(item?.resultStatus, 40) || "NOT_SUBMITTED",
+          hasResult: typeof item?.resultId === "string" && item.resultId.length > 0,
+        }));
+        await db.collection("adminAuditLogs").doc().create({
+          actorUid: admin.uid,
+          action: "admin_diagnostic_order_details_viewed",
+          resource: orderSnapshot.ref.path,
+          itemCount: items.length,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        res.set("Cache-Control", "no-store, max-age=0");
+        return res.status(200).json({ ok: true, orderId, kind: cleanText(orderSnapshot.get("kind"), 20), items });
+      }
       if (action !== "LIST") throw new ApiError(400, "invalid-action", "L’action demandée n’est pas valide.");
       if (body.orderId !== undefined) throw new ApiError(400, "invalid-request", "La référence de commande n’est pas utilisée pour cette action.");
       const type = cleanText(body.type, 20) || "all";
