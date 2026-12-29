@@ -18,6 +18,7 @@ const createNexaAdminDiagnosticResultFunctions = require("./nexa-admin-diagnosti
 const createNexaAdminDiagnosticOrderFunctions = require("./nexa-admin-diagnostic-orders");
 const createNexaAdminDiagnosticOfferFunctions = require("./nexa-admin-diagnostic-offers");
 const createNexaAdminDiagnosticCatalogFunctions = require("./nexa-admin-diagnostic-catalog");
+const createNexaAdminDiagnosticIncidentFunctions = require("./nexa-admin-diagnostic-incidents");
 const createNexaAdminDiagnosticPartnerReportFunctions = require("./nexa-admin-diagnostic-partner-report");
 const createNexaAdminDiagnosticCenterFunctions = require("./nexa-admin-diagnostic-centers");
 const createNexaLabSupportFunctions = require("./nexa-lab-support");
@@ -2888,6 +2889,18 @@ Object.assign(exports, createNexaAdminDiagnosticOfferFunctions({
 }));
 
 Object.assign(exports, createNexaAdminDiagnosticCatalogFunctions({
+  db,
+  FieldValue,
+  ApiError,
+  requireUser,
+  requireAppCheckToken,
+  enforceUserRateLimit,
+  setCors,
+  fail,
+  logger,
+}));
+
+Object.assign(exports, createNexaAdminDiagnosticIncidentFunctions({
   db,
   FieldValue,
   ApiError,
