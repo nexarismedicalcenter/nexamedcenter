@@ -61,7 +61,7 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
         throw new ApiError(400, "invalid-request", "La demande n’est pas valide.");
       }
       if (!body || typeof body !== "object" || Array.isArray(body) ||
-        Object.keys(body).some((key) => !["action", "type", "cursor"].includes(key))) {
+        Object.keys(body).some((key) => !["action", "type", "cursor", "from", "to"].includes(key))) {
         throw new ApiError(400, "invalid-request", "La demande n’est pas valide.");
       }
 
@@ -69,6 +69,15 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
       if (action !== "LIST") throw new ApiError(400, "invalid-action", "L’action demandée n’est pas valide.");
       const type = cleanText(body.type, 20) || "all";
       if (!["all", ...ORDER_KINDS].includes(type)) throw new ApiError(400, "invalid-order-type", "Le filtre de commandes n’est pas valide.");
+      if ((body.from !== undefined && typeof body.from !== "string") || (body.to !== undefined && typeof body.to !== "string")) {
+        throw new ApiError(400, "invalid-diagnostic-order-period", "La période sélectionnée n’est pas valide.");
+      }
+      const fromValue = typeof body.from === "string" ? body.from : "";
+      const toValue = typeof body.to === "string" ? body.to : "";
+      const period = fromValue || toValue ? parseNexaLocalDateRange(fromValue, toValue) : null;
+      if ((fromValue || toValue) && !period) {
+        throw new ApiError(400, "invalid-diagnostic-order-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
+      }
       const cursor = body.cursor === undefined ? "" : cleanText(body.cursor, 200);
       if (body.cursor !== undefined && (!cursor || !/^[A-Za-z0-9_-]{10,200}$/.test(cursor))) {
         throw new ApiError(400, "invalid-order-cursor", "Le repère de pagination n’est pas valide.");
@@ -77,13 +86,18 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
       let query = db.collection("nexaOrders");
       if (type === "all") query = query.where("kind", "in", Array.from(ORDER_KINDS));
       else query = query.where("kind", "==", type);
+      if (period) {
+        query = query.where("createdAt", ">=", period.fromDate).where("createdAt", "<", period.toExclusiveDate);
+      }
       query = query.orderBy("createdAt", "desc");
 
       if (cursor) {
         const cursorSnapshot = await db.collection("nexaOrders").doc(cursor).get();
+        const cursorCreatedAt = cursorSnapshot.exists ? Date.parse(safeDate(cursorSnapshot.get("createdAt")) || "") : Number.NaN;
         if (!cursorSnapshot.exists || !ORDER_KINDS.has(String(cursorSnapshot.get("kind") || "")) ||
-          !cursorSnapshot.get("createdAt") ||
-          (type !== "all" && cursorSnapshot.get("kind") !== type)) {
+          !Number.isFinite(cursorCreatedAt) ||
+          (type !== "all" && cursorSnapshot.get("kind") !== type) ||
+          (period && (cursorCreatedAt < period.fromDate.getTime() || cursorCreatedAt >= period.toExclusiveDate.getTime()))) {
           throw new ApiError(400, "invalid-order-cursor", "Le repère de pagination n’appartient pas à cette file.");
         }
         query = query.startAfter(cursorSnapshot);
@@ -118,6 +132,7 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
         action: "admin_diagnostic_orders_listed",
         type,
         orderCount: orders.length,
+        ...(period ? { periodFrom: period.fromDate, periodTo: period.toDate, timeZone: period.timeZone } : {}),
         createdAt: FieldValue.serverTimestamp(),
       });
       res.set("Cache-Control", "no-store, max-age=0");
@@ -126,6 +141,7 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
         orders,
         hasMore,
         nextCursor: hasMore && page.length ? page[page.length - 1].id : null,
+        period: period ? { from: period.from, to: period.to, timeZone: period.timeZone } : null,
       });
     } catch (error) {
       if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
