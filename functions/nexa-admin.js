@@ -3,6 +3,7 @@
 const { createHash } = require("node:crypto");
 const { FieldPath, Timestamp } = require("firebase-admin/firestore");
 const { onRequest } = require("firebase-functions/v2/https");
+const { parseNexaLocalDateRange } = require("./nexa-admin-date");
 
 const REFUNDABLE_TYPES = new Set(["appointment", "pharmacy-order", "laboratory-order", "imaging-order", "nursing-order"]);
 const ORDER_KINDS = { "pharmacy-order": "pharmacy", "laboratory-order": "laboratory", "imaging-order": "imaging", "nursing-order": "nursing" };
@@ -1746,6 +1747,152 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     return res.status(200).json({ ok: true, appointments, nextCursor });
   });
 
+  const nexaAdminAgenda = requestHandler({ methods: ["GET"], action: "admin-agenda", limit: 30 }, async (req, res, admin) => {
+    const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
+    const toValue = typeof req.query?.to === "string" ? req.query.to : "";
+    const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+    const period = parseNexaLocalDateRange(fromValue, toValue);
+    if (!period) {
+      throw new ApiError(400, "invalid-agenda-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
+    }
+    if (rawCursor && (!/^[A-Za-z0-9_-]{10,200}$/.test(rawCursor) || rawCursor.includes("/"))) {
+      throw new ApiError(400, "invalid-agenda-cursor", "Le repère de pagination de l’agenda n’est pas valide.");
+    }
+
+    const fromIso = period.fromDate.toISOString();
+    const untilIso = period.toExclusiveDate.toISOString();
+    let query = db.collection("appointments")
+      .where("startsAt", ">=", fromIso)
+      .where("startsAt", "<", untilIso)
+      .orderBy("startsAt", "asc")
+      .orderBy(FieldPath.documentId(), "asc");
+    if (rawCursor) {
+      const cursorSnapshot = await db.collection("appointments").doc(rawCursor).get();
+      const startsAt = cursorSnapshot.exists ? String(cursorSnapshot.get("startsAt") || "") : "";
+      if (!startsAt || startsAt < fromIso || startsAt >= untilIso) {
+        throw new ApiError(400, "invalid-agenda-cursor", "Le repère de pagination n’appartient pas à cette période.");
+      }
+      query = query.startAfter(cursorSnapshot);
+    }
+
+    const snapshot = await query.limit(31).get();
+    const hasMore = snapshot.docs.length > 30;
+    const page = snapshot.docs.slice(0, 30);
+    const appointments = page.map((document) => {
+      const source = document.data() || {};
+      const amount = Number.isSafeInteger(source.amount) && source.amount >= 0 ? source.amount : 0;
+      const transactionFee = Number.isSafeInteger(source.transactionFee) && source.transactionFee >= 0 ? source.transactionFee : 0;
+      return {
+        appointmentId: document.id,
+        providerName: cleanNursingText(source.providerName, 160) || "Professionnel NEXA",
+        startsAt: appointmentIso(source.startsAt),
+        endsAt: appointmentIso(source.endsAt),
+        bookingType: source.bookingType === "home_visit" ? "home_visit"
+          : source.bookingType === "doctor_proposed_appointment" ? "doctor_proposed_appointment" : "teleconsultation",
+        status: cleanString(source.status, 48) || "UNKNOWN",
+        paymentStatus: cleanString(source.paymentStatus, 32) || "UNKNOWN",
+        paymentMethod: cleanString(source.paymentMethod, 32) || "UNKNOWN",
+        amount,
+        transactionFee,
+        totalAmount: Number.isSafeInteger(source.totalAmount) && source.totalAmount >= 0 ? source.totalAmount : amount + transactionFee,
+        currency: cleanString(source.currency, 8) || "HTG",
+        ...(source.bookingType === "home_visit" ? {
+          homeVisitServiceId: cleanString(source.homeVisitServiceId, 64),
+          homeVisitMissionStatus: cleanString(source.homeVisitMissionStatus, 48),
+        } : {}),
+      };
+    });
+    await db.collection("adminAuditLogs").doc().create({
+      actorUid: admin.uid,
+      action: "admin_agenda_listed",
+      periodFrom: period.fromDate,
+      periodTo: period.toDate,
+      timeZone: period.timeZone,
+      resultCount: appointments.length,
+      cursorUsed: Boolean(rawCursor),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    res.set("Cache-Control", "no-store, max-age=0");
+    return res.status(200).json({ ok: true, appointments, nextCursor: hasMore && page.length ? page[page.length - 1].id : null });
+  });
+
+  const nexaAdminPayments = requestHandler({ methods: ["GET"], action: "admin-payment-list", limit: 30 }, async (req, res, admin) => {
+    const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
+    const toValue = typeof req.query?.to === "string" ? req.query.to : "";
+    let period = null;
+    if (fromValue || toValue) {
+      period = parseNexaLocalDateRange(fromValue, toValue);
+      if (!period) {
+        throw new ApiError(400, "invalid-payment-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
+      }
+    }
+    const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+    let cursor;
+    try {
+      cursor = decodeAdminCursor(rawCursor);
+    } catch {
+      throw new ApiError(400, "invalid-payment-cursor", "Le repère de pagination des paiements n’est pas valide.");
+    }
+
+    let query = db.collection("paymentIntents");
+    if (period) {
+      query = query
+        .where("createdAt", ">=", Timestamp.fromDate(period.fromDate))
+        .where("createdAt", "<", Timestamp.fromDate(period.toExclusiveDate));
+    }
+    query = query
+      .orderBy("createdAt", "desc")
+      .orderBy(FieldPath.documentId(), "desc");
+    if (cursor) query = query.startAfter(new Timestamp(cursor.seconds, cursor.nanoseconds), cursor.id);
+    const snapshot = await query.limit(31).get();
+    const hasMore = snapshot.docs.length > 30;
+    const page = snapshot.docs.slice(0, 30);
+    const payments = page.map((document) => {
+      const source = document.data() || {};
+      const amount = Number.isSafeInteger(source.amount) && source.amount >= 0 ? source.amount : 0;
+      const serviceAmount = Number.isSafeInteger(source.serviceAmount) && source.serviceAmount >= 0
+        ? source.serviceAmount
+        : Number.isSafeInteger(source.resourceAmount) && source.resourceAmount >= 0 ? source.resourceAmount : amount;
+      const transactionFee = Number.isSafeInteger(source.transactionFee) && source.transactionFee >= 0
+        ? source.transactionFee
+        : Math.max(0, amount - serviceAmount);
+      const resourcePath = cleanString(source.resourcePath, 256);
+      const resourceMatch = resourcePath.match(/^(?:appointments|nexaOrders)\/([A-Za-z0-9_-]{1,200})$/);
+      return {
+        paymentRef: document.id,
+        resourceType: REFUNDABLE_TYPES.has(String(source.resourceType || "")) ? String(source.resourceType) : "unknown",
+        resourceId: resourceMatch ? resourceMatch[1] : "",
+        paymentMethod: cleanString(source.paymentMethod, 32).toUpperCase() || "UNKNOWN",
+        status: cleanString(source.status, 40).toLowerCase() || "unknown",
+        amount,
+        serviceAmount,
+        transactionFee,
+        currency: cleanString(source.currency, 8).toUpperCase() || "HTG",
+        createdAt: appointmentIso(source.createdAt),
+        updatedAt: appointmentIso(source.updatedAt),
+      };
+    });
+    await db.collection("adminAuditLogs").doc().create({
+      actorUid: admin.uid,
+      action: "admin_payments_listed",
+      ...(period ? { periodFrom: period.fromDate, periodTo: period.toDate, timeZone: period.timeZone } : {}),
+      resultCount: page.length,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    const last = page[page.length - 1];
+    const lastCreatedAt = last?.get("createdAt");
+    const nextCursor = hasMore && last && lastCreatedAt instanceof Timestamp
+      ? encodeAdminCursor(lastCreatedAt, last.id)
+      : null;
+    res.set("Cache-Control", "no-store, max-age=0");
+    return res.status(200).json({
+      ok: true,
+      payments,
+      nextCursor,
+      period: period ? { from: period.from, to: period.to, timeZone: period.timeZone } : null,
+    });
+  });
+
   async function listAdminAuditEvents(req, res, admin, collectionName, actionName, projectEvent, auditRead) {
     const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
     let cursor;
@@ -1917,5 +2064,5 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
-  return { nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
+  return { nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminAgenda, nexaAdminPayments, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
 };

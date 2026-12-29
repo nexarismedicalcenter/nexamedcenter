@@ -1,11 +1,13 @@
 "use strict";
 
 const { onRequest } = require("firebase-functions/v2/https");
+const { parseNexaLocalDateRange } = require("./nexa-admin-date");
 
 const REGION = "us-east4";
 const ORDER_KINDS = new Set(["laboratory", "imaging"]);
 const PAGE_SIZE = 25;
 const MAX_BODY_BYTES = 4_096;
+const FINANCE_ORDER_LIMIT = 2_000;
 
 function cleanText(value, maximum) {
   return typeof value === "string"
@@ -134,5 +136,118 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
     }
   });
 
-  return { nexaAdminDiagnosticOrders };
+  const nexaAdminDiagnosticFinanceReport = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (req.method !== "GET") {
+      res.set("Allow", "GET, OPTIONS");
+      return fail(res, 405, "method-not-allowed", "Méthode non autorisée.");
+    }
+
+    try {
+      const admin = await requireUser(req);
+      await requireAppCheckToken(req);
+      const administrators = new Set(String(process.env.NEXA_ADMIN_UIDS || "").split(",").map((value) => value.trim()).filter(Boolean));
+      if (!administrators.size) throw new ApiError(503, "admin-access-not-configured", "L’accès administrateur NEXA n’est pas configuré.");
+      if (!administrators.has(admin.uid)) throw new ApiError(403, "administrator-required", "Accès administrateur requis.");
+      await enforceUserRateLimit(admin.uid, "admin-diagnostic-finance-report", 20, 60_000);
+
+      const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
+      const toValue = typeof req.query?.to === "string" ? req.query.to : "";
+      const period = parseNexaLocalDateRange(fromValue, toValue);
+      if (!period) {
+        throw new ApiError(400, "invalid-diagnostic-finance-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
+      }
+
+      const byService = {};
+      for (const kind of ORDER_KINDS) {
+        const snapshot = await db.collection("nexaOrders")
+          .where("kind", "==", kind)
+          .where("createdAt", ">=", period.fromDate)
+          .where("createdAt", "<", period.toExclusiveDate)
+          .orderBy("createdAt", "desc")
+          .limit(FINANCE_ORDER_LIMIT + 1)
+          .get();
+        if (snapshot.docs.length > FINANCE_ORDER_LIMIT) {
+          throw new ApiError(400, "diagnostic-finance-period-too-large", "Cette période contient trop de commandes. Réduisez la plage de dates.");
+        }
+
+        const statusCounts = {};
+        const paymentStatusCounts = {};
+        const paymentMethodCounts = {};
+        const refundMethodCounts = {};
+        let confirmedPaymentCount = 0;
+        let serviceAmountTotal = 0;
+        let transactionFeeTotal = 0;
+        let totalCharged = 0;
+        let refundedServiceAmount = 0;
+        for (const document of snapshot.docs) {
+          const order = document.data() || {};
+          const status = cleanText(order.status, 48).toUpperCase() || "UNKNOWN";
+          const paymentStatus = cleanText(order.paymentStatus, 40).toUpperCase() || "UNKNOWN";
+          const paymentMethod = cleanText(order.paymentMethod, 24).toUpperCase() || "UNKNOWN";
+          statusCounts[status] = (statusCounts[status] || 0) + 1;
+          paymentStatusCounts[paymentStatus] = (paymentStatusCounts[paymentStatus] || 0) + 1;
+          paymentMethodCounts[paymentMethod] = (paymentMethodCounts[paymentMethod] || 0) + 1;
+          if (["PAID", "REFUNDED"].includes(paymentStatus)) {
+            const amount = safeAmount(order.amount);
+            const fee = safeAmount(order.transactionFee);
+            const total = safeAmount(order.totalAmount) || amount + fee;
+            confirmedPaymentCount += 1;
+            serviceAmountTotal += amount;
+            transactionFeeTotal += fee;
+            totalCharged += total;
+            if (cleanText(order.refundStatus, 40).toUpperCase() === "COMPLETED") {
+              const refundAmount = safeAmount(order.refundedAmount);
+              const refundMethod = cleanText(order.refundMethod, 32).toUpperCase() || "UNSPECIFIED";
+              refundedServiceAmount += refundAmount;
+              refundMethodCounts[refundMethod] = (refundMethodCounts[refundMethod] || 0) + 1;
+            }
+          }
+        }
+        byService[kind] = {
+          orderCount: snapshot.size,
+          confirmedPaymentCount,
+          statusCounts,
+          paymentStatusCounts,
+          paymentMethodCounts,
+          refundMethodCounts,
+          grossServiceAmount: serviceAmountTotal,
+          transactionFeesForNexaris: transactionFeeTotal,
+          grossTotalCharged: totalCharged,
+          refundedServiceAmount,
+        };
+      }
+
+      const report = {
+        period: { from: fromValue, to: toValue, timeZone: period.timeZone },
+        byService,
+        orderCount: Object.values(byService).reduce((sum, item) => sum + item.orderCount, 0),
+        confirmedPaymentCount: Object.values(byService).reduce((sum, item) => sum + item.confirmedPaymentCount, 0),
+        grossServiceAmount: Object.values(byService).reduce((sum, item) => sum + item.grossServiceAmount, 0),
+        transactionFeesForNexaris: Object.values(byService).reduce((sum, item) => sum + item.transactionFeesForNexaris, 0),
+        grossTotalCharged: Object.values(byService).reduce((sum, item) => sum + item.grossTotalCharged, 0),
+        refundedServiceAmount: Object.values(byService).reduce((sum, item) => sum + item.refundedServiceAmount, 0),
+        currency: "HTG",
+        accountingNote: "Les paiements confirmés indiquent les montants initiaux; les remboursements du prix des services sont présentés à part. Les frais de transaction restent séparés. Aucune commission ni somme due aux partenaires n’est calculée.",
+      };
+      await db.collection("adminAuditLogs").doc().create({
+        actorUid: admin.uid,
+        action: "diagnostic_finance_report_viewed",
+        periodFrom: period.fromDate,
+        periodTo: period.toDate,
+        timeZone: period.timeZone,
+        orderCount: report.orderCount,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      res.set("Cache-Control", "no-store, max-age=0");
+      return res.status(200).json({ ok: true, report });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA diagnostic finance report failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-diagnostic-finance-unavailable", "Le rapport financier laboratoire/imagerie n’est pas disponible.");
+    }
+  });
+
+  return { nexaAdminDiagnosticOrders, nexaAdminDiagnosticFinanceReport };
 };
