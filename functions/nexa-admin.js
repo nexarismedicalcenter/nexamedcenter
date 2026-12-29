@@ -2110,6 +2110,70 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
+  const nexaAdminNotificationSummary = requestHandler({ methods: ["GET"], action: "admin-notification-summary", limit: 30 }, async (req, res, admin) => {
+    const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
+    const toValue = typeof req.query?.to === "string" ? req.query.to : "";
+    const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+    const period = parseNexaLocalDateRange(fromValue, toValue);
+    if (!period) {
+      throw new ApiError(400, "invalid-notification-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
+    }
+    if (rawCursor && (!/^[a-f0-9]{64}$/.test(rawCursor))) {
+      throw new ApiError(400, "invalid-notification-cursor", "Le repère de pagination des notifications n’est pas valide.");
+    }
+
+    const fromTimestamp = Timestamp.fromDate(period.fromDate);
+    const untilTimestamp = Timestamp.fromDate(period.toExclusiveDate);
+    let query = db.collection("userNotifications")
+      .select("type", "read", "createdAt")
+      .where("createdAt", ">=", fromTimestamp)
+      .where("createdAt", "<", untilTimestamp)
+      .orderBy("createdAt", "desc")
+      .orderBy(FieldPath.documentId(), "desc");
+    if (rawCursor) {
+      const cursorSnapshot = await db.collection("userNotifications").doc(rawCursor).select("createdAt").get();
+      const cursorDate = cursorSnapshot.exists ? cursorSnapshot.get("createdAt") : null;
+      if (!(cursorDate instanceof Timestamp) || cursorDate.toMillis() < period.fromDate.getTime() || cursorDate.toMillis() >= period.toExclusiveDate.getTime()) {
+        throw new ApiError(400, "invalid-notification-cursor", "Le repère de pagination n’appartient pas à cette période.");
+      }
+      query = query.startAfter(cursorSnapshot);
+    }
+
+    const pageSize = 200;
+    const snapshot = await query.limit(pageSize + 1).get();
+    const hasMore = snapshot.docs.length > pageSize;
+    const page = snapshot.docs.slice(0, pageSize);
+    const typeCounts = {};
+    let readCount = 0;
+    for (const document of page) {
+      const source = document.data() || {};
+      const rawType = cleanString(source.type, 80).toLowerCase();
+      const type = /^[a-z0-9_-]{1,80}$/.test(rawType) ? rawType : "other";
+      typeCounts[type] = (typeCounts[type] || 0) + 1;
+      if (source.read === true) readCount += 1;
+    }
+    const lastDocument = page[page.length - 1];
+    await db.collection("adminAuditLogs").doc().create({
+      actorUid: admin.uid,
+      action: "admin_notification_summary_listed",
+      periodFrom: period.fromDate,
+      periodTo: period.toDate,
+      timeZone: period.timeZone,
+      resultCount: page.length,
+      readCount,
+      unreadCount: page.length - readCount,
+      cursorUsed: Boolean(rawCursor),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    res.set("Cache-Control", "no-store, max-age=0");
+    return res.status(200).json({
+      ok: true,
+      period: { from: period.from, to: period.to, timeZone: period.timeZone },
+      summary: { totalCount: page.length, readCount, unreadCount: page.length - readCount, typeCounts },
+      nextCursor: hasMore && lastDocument ? lastDocument.id : null,
+    });
+  });
+
   async function listAdminAuditEvents(req, res, admin, collectionName, actionName, projectEvent, auditRead) {
     const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
     let cursor;
@@ -2281,5 +2345,5 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
-  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminAgenda, nexaAdminPayments, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
+  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
 };

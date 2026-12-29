@@ -238,3 +238,7 @@ Le dashboard statique indépendant ajoute une vue de suivi des commandes Nexa - 
 ## Parité de l’accueil et parcours professionnels — 20 novembre 2026
 
 Cette vérification remplace le constat antérieur selon lequel les blocs de l’accueil NEXA étaient encore structurellement différents : l’ordre des sections correspond maintenant à la page Health, et le hero utilise le même `template-home-hero.webp` local que la référence. Le bloc professionnel reprend trois points et un seul bouton; celui-ci mène à `site/professionnels.html`, qui distribue vers les candidatures médecin, infirmier et partenaire. Les liens des espaces professionnels déjà approuvés sont dans le pied de page de cette page. Comparaison visuelle de l’accueil complet et de la page de sélection sur navigateur local desktop; la comparaison mobile de ces pages reste à faire. Aucun test, build, émulateur, déploiement ou changement de données n’a été lancé.
+
+## Suivi agrégé des notifications — 29 décembre 2026
+
+Le dashboard NEXARIS ajoute un panneau de compteurs pour `userNotifications`, groupés par type et état lu/non lu, sur une période de 1 à 31 jours du calendrier haïtien. La Cloud Function renvoie une page d’agrégats sans UID, titre, corps, contexte ou identifiant de document; chaque page consultée écrit uniquement un événement d’audit agrégé. La vue précise qu’elle ne mesure pas la livraison e-mail ou push. La modification est locale, non testée et non publiée; le parcours authentifié réel reste à vérifier.
