@@ -2313,6 +2313,95 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     }, true);
   });
 
+  const nexaAdminClinicalRecords = requestHandler({ methods: ["GET"], action: "admin-clinical-record-list", limit: 30 }, async (req, res, admin) => {
+    const rawPatientUid = req.query?.patientUid;
+    const patientUid = typeof rawPatientUid === "string" ? rawPatientUid.trim() : "";
+    if (rawPatientUid !== undefined && (typeof rawPatientUid !== "string" || rawPatientUid.length > 128 || (patientUid && !/^[A-Za-z0-9:_-]{1,128}$/.test(patientUid)))) {
+      throw new ApiError(400, "invalid-clinical-record-patient", "L’identifiant de patient n’est pas valide.");
+    }
+
+    const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+    let decodedCursor = null;
+    if (rawCursor) {
+      try {
+        decodedCursor = decodeAdminCursor(rawCursor);
+      } catch {
+        throw new ApiError(400, "invalid-clinical-record-cursor", "Le repère de pagination des dossiers n’est pas valide.");
+      }
+    }
+
+    const collection = db.collection("electronicPatientRecords");
+    let query = collection;
+    if (patientUid) query = query.where("patientUid", "==", patientUid);
+    query = query.orderBy("createdAt", "desc").orderBy(FieldPath.documentId(), "desc");
+    if (decodedCursor) {
+      const cursorSnapshot = await collection.doc(decodedCursor.id).get();
+      const createdAt = cursorSnapshot.exists ? cursorSnapshot.get("createdAt") : null;
+      if (!cursorSnapshot.exists || typeof createdAt?.toDate !== "function" || !Number.isSafeInteger(createdAt.seconds) ||
+        !Number.isSafeInteger(createdAt.nanoseconds) || createdAt.seconds !== decodedCursor.seconds ||
+        createdAt.nanoseconds !== decodedCursor.nanoseconds || (patientUid && cursorSnapshot.get("patientUid") !== patientUid)) {
+        throw new ApiError(400, "invalid-clinical-record-cursor", "Le repère de pagination des dossiers n’appartient pas à cette recherche.");
+      }
+      query = query.startAfter(cursorSnapshot);
+    }
+
+    const snapshot = await query
+      .select("recordNumber", "patientNumber", "patientId", "patientUid", "patientName", "providerUid", "providerName", "specialtyName", "recordType", "type", "appointmentId", "status", "createdAt")
+      .limit(31)
+      .get();
+    const hasMore = snapshot.docs.length > 30;
+    const page = snapshot.docs.slice(0, 30);
+    const patientUidsWithoutName = [...new Set(page
+      .filter((document) => !cleanNursingText(document.get("patientName"), 160))
+      .map((document) => cleanString(document.get("patientUid"), 128))
+      .filter((uid) => /^[A-Za-z0-9:_-]{1,128}$/.test(uid)))];
+    const patientNames = new Map();
+    if (patientUidsWithoutName.length) {
+      const patients = await db.collection("patientProfiles")
+        .where(FieldPath.documentId(), "in", patientUidsWithoutName)
+        .select("displayName", "patientNumber")
+        .get();
+      for (const document of patients.docs) {
+        const profile = document.data() || {};
+        patientNames.set(document.id, {
+          name: cleanNursingText(profile.displayName, 160),
+          patientNumber: cleanString(profile.patientNumber, 24),
+        });
+      }
+    }
+    const records = page.map((document) => {
+      const source = document.data() || {};
+      const patientProfile = patientNames.get(cleanString(source.patientUid, 128)) || {};
+      return {
+        id: document.id,
+        recordNumber: cleanString(source.recordNumber, 100),
+        patientNumber: cleanString(source.patientNumber || source.patientId || patientProfile.patientNumber, 24),
+        patientUid: cleanString(source.patientUid, 128),
+        patientName: cleanNursingText(source.patientName, 160) || patientProfile.name || "",
+        providerUid: cleanString(source.providerUid, 128),
+        providerName: cleanNursingText(source.providerName, 160),
+        specialtyName: cleanNursingText(source.specialtyName, 120),
+        type: cleanString(source.type || source.recordType || (source.appointmentId ? "APPOINTMENT" : "CLINICAL"), 40),
+        status: cleanString(source.status, 40) || "UNKNOWN",
+        createdAt: appointmentIso(source.createdAt),
+      };
+    });
+    await db.collection("adminAuditLogs").doc().create({
+      actorUid: admin.uid,
+      action: "admin_clinical_records_listed",
+      resultCount: records.length,
+      hasPatientFilter: Boolean(patientUid),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    const last = page[page.length - 1];
+    const lastCreatedAt = last?.get("createdAt");
+    const nextCursor = hasMore && last && typeof lastCreatedAt?.toDate === "function" &&
+      Number.isSafeInteger(lastCreatedAt.seconds) && Number.isSafeInteger(lastCreatedAt.nanoseconds)
+      ? encodeAdminCursor(lastCreatedAt, last.id)
+      : null;
+    return res.status(200).json({ ok: true, records, nextCursor });
+  });
+
   const nexaAdminOverview = requestHandler({ methods: ["GET"], action: "admin-overview", limit: 60 }, async (_req, res) => {
     const collectionNames = [
       "patientProfiles",
@@ -2421,5 +2510,5 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
-  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
+  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminClinicalRecords, nexaAdminOverview, nexaAdminAccounts };
 };
