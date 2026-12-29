@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { FieldPath, Timestamp } = require("firebase-admin/firestore");
+const { AggregateField, FieldPath, Timestamp } = require("firebase-admin/firestore");
 const { onRequest } = require("firebase-functions/v2/https");
 const { parseNexaLocalDateRange } = require("./nexa-admin-date");
 
@@ -1944,6 +1944,69 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     return res.status(200).json({ ok: true, appointments, nextCursor });
   });
 
+  const nexaAdminConsultationSummary = requestHandler({ methods: ["GET"], action: "admin-consultation-summary", limit: 20 }, async (req, res, admin) => {
+    const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
+    const toValue = typeof req.query?.to === "string" ? req.query.to : "";
+    const period = parseNexaLocalDateRange(fromValue, toValue);
+    if (!period) {
+      throw new ApiError(400, "invalid-consultation-summary-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
+    }
+
+    const fromIso = period.fromDate.toISOString();
+    const untilIso = period.toExclusiveDate.toISOString();
+    const appointments = db.collection("appointments");
+    const periodQuery = appointments.where("startsAt", ">=", fromIso).where("startsAt", "<", untilIso);
+    const count = async (query) => (await query.count().get()).data().count;
+    const noShowStatuses = [
+      "NO_SHOW",
+      "PROVIDER_NO_SHOW_REFUND_REQUIRED",
+      "PROVIDER_NO_SHOW_CASH_REFUND_REQUESTED",
+      "PATIENT_NO_SHOW_RETAINED",
+      "NEXA_RETAINED_NO_SHOW",
+    ];
+    const paidQuery = periodQuery.where("paymentStatus", "==", "PAID");
+    const [total, confirmed, completed, cancelled, noShow, paid, serviceAmountResult, feeAmountResult] = await Promise.all([
+      count(periodQuery),
+      count(periodQuery.where("status", "in", ["CONFIRMED", "DOCTOR_ACCEPTED", "IN_PROGRESS"])),
+      count(periodQuery.where("status", "==", "COMPLETED")),
+      count(periodQuery.where("status", "in", ["CANCELLED", "DOCTOR_REFUSED"])),
+      count(periodQuery.where("status", "in", noShowStatuses)),
+      count(paidQuery),
+      paidQuery.aggregate({ total: AggregateField.sum("amount") }).get(),
+      paidQuery.aggregate({ total: AggregateField.sum("transactionFee") }).get(),
+    ]);
+    const serviceRevenue = Number(serviceAmountResult.data().total) || 0;
+    const transactionFees = Number(feeAmountResult.data().total) || 0;
+    if (![total, confirmed, completed, cancelled, noShow, paid, serviceRevenue, transactionFees].every(Number.isFinite) ||
+      ![serviceRevenue, transactionFees].every((amount) => Number.isSafeInteger(amount) && amount >= 0) ||
+      !Number.isSafeInteger(serviceRevenue + transactionFees)) {
+      throw new ApiError(503, "consultation-summary-unavailable", "La synthèse des consultations ne peut pas être calculée de façon fiable.");
+    }
+    const summary = {
+      total,
+      confirmed,
+      completed,
+      cancelled,
+      noShow,
+      paid,
+      serviceRevenue,
+      transactionFees,
+      paidTotal: serviceRevenue + transactionFees,
+      currency: "HTG",
+    };
+    await db.collection("adminAuditLogs").doc().create({
+      actorUid: admin.uid,
+      action: "admin_consultation_summary_viewed",
+      periodFrom: period.fromDate,
+      periodTo: period.toDate,
+      timeZone: period.timeZone,
+      ...summary,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    res.set("Cache-Control", "no-store, max-age=0");
+    return res.status(200).json({ ok: true, period: { from: period.from, to: period.to, timeZone: period.timeZone }, summary });
+  });
+
   const nexaAdminAgenda = requestHandler({ methods: ["GET"], action: "admin-agenda", limit: 30 }, async (req, res, admin) => {
     const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
     const toValue = typeof req.query?.to === "string" ? req.query.to : "";
@@ -2345,5 +2408,5 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
-  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
+  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminOverview, nexaAdminAccounts };
 };
