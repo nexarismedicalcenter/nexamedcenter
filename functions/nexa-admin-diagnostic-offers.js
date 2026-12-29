@@ -6,7 +6,7 @@ const { normalizeRequirements } = require("./nexa-diagnostic-provider");
 
 const REGION = "us-east4";
 const OFFER_REVIEW_PAGE_SIZE = 50;
-const REVIEW_ACTIONS = new Set(["PUBLISH", "UPDATE_REQUIREMENTS", "REQUEST_CORRECTION", "REJECT", "SUSPEND", "ARCHIVE"]);
+const REVIEW_ACTIONS = new Set(["PUBLISH", "UPDATE_REQUIREMENTS", "SET_CATALOG", "REQUEST_CORRECTION", "REJECT", "SUSPEND", "ARCHIVE"]);
 
 function cleanText(value, maximum) {
   return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, maximum) : "";
@@ -68,6 +68,8 @@ module.exports = function createNexaAdminDiagnosticOfferFunctions(dependencies) 
             providerType,
             name: cleanText(data.name, 180),
             category: cleanText(data.category, 120),
+            catalogExamId: cleanText(data.catalogExamId, 200),
+            catalogCategoryName: cleanText(data.catalogCategoryName, 120),
             description: cleanText(data.description, 500),
             specimenType: cleanText(data.specimenType, 120),
             preparation: cleanText(data.preparation, 1_000),
@@ -96,11 +98,18 @@ module.exports = function createNexaAdminDiagnosticOfferFunctions(dependencies) 
       if (!/^[A-Za-z0-9_-]{10,200}$/.test(offerId) || !REVIEW_ACTIONS.has(action)) {
         throw new ApiError(400, "invalid-diagnostic-offer-review", "L’offre ou la décision de revue n’est pas valide.");
       }
-      if (!["PUBLISH", "UPDATE_REQUIREMENTS"].includes(action) && !reason) {
+      if (!["PUBLISH", "UPDATE_REQUIREMENTS", "SET_CATALOG"].includes(action) && !reason) {
         throw new ApiError(400, "review-reason-required", "Un motif est obligatoire pour cette décision.");
       }
       if (action === "UPDATE_REQUIREMENTS" && body.resultRequirements === undefined) {
         throw new ApiError(400, "result-requirements-required", "Les exigences à enregistrer sont manquantes.");
+      }
+      const requestedCatalogId = cleanText(body.catalogExamId, 200);
+      if (body.catalogExamId !== undefined && (typeof body.catalogExamId !== "string" || body.catalogExamId !== requestedCatalogId)) {
+        throw new ApiError(400, "invalid-diagnostic-catalog-entry", "La référence de catalogue n’est pas valide.");
+      }
+      if (action === "SET_CATALOG" && !/^[A-Za-z0-9_-]{10,200}$/.test(requestedCatalogId)) {
+        throw new ApiError(400, "diagnostic-catalog-entry-required", "Choisissez une entrée active du catalogue NEXA.");
       }
 
       const offerRef = db.collection("diagnosticOffers").doc(offerId);
@@ -115,12 +124,28 @@ module.exports = function createNexaAdminDiagnosticOfferFunctions(dependencies) 
         }
         const providerRef = db.collection("providerProfiles").doc(cleanText(offer.providerUid, 128) || "_");
         const providerSnapshot = await transaction.get(providerRef);
+        let catalogEntry = null;
+        const shouldLinkCatalog = action === "SET_CATALOG" || (action === "PUBLISH" && Boolean(requestedCatalogId));
+        if (shouldLinkCatalog) {
+          if (!/^[A-Za-z0-9_-]{10,200}$/.test(requestedCatalogId)) {
+            throw new ApiError(400, "diagnostic-catalog-entry-required", "Choisissez une entrée active du catalogue NEXA avant de publier ou de rattacher cette offre.");
+          }
+          const catalogSnapshot = await transaction.get(db.collection("diagnosticServiceCatalog").doc(requestedCatalogId));
+          const catalogData = catalogSnapshot.data() || {};
+          if (!catalogSnapshot.exists || catalogData.active !== true || !Array.isArray(catalogData.providerTypes) || !catalogData.providerTypes.includes(providerType)) {
+            throw new ApiError(409, "diagnostic-catalog-entry-unavailable", "Cette entrée de catalogue est inactive ou ne correspond pas au type de partenaire.");
+          }
+          catalogEntry = { id: catalogSnapshot.id, category: cleanText(catalogData.category, 120) };
+        }
         const resultRequirements = ["PUBLISH", "UPDATE_REQUIREMENTS"].includes(action)
           ? normalizeRequirements(body.resultRequirements, providerType, ApiError, 400)
           : undefined;
 
         if (action === "UPDATE_REQUIREMENTS" && offer.publicationStatus !== "PUBLISHED") {
           throw new ApiError(409, "diagnostic-offer-not-published", "Seule une offre publiée peut recevoir une mise à jour de ses exigences.");
+        }
+        if (action === "SET_CATALOG" && offer.publicationStatus !== "PUBLISHED") {
+          throw new ApiError(409, "diagnostic-offer-not-published", "Seule une offre publiée peut être rapprochée du catalogue.");
         }
         if (action === "PUBLISH" && offer.publicationStatus !== "PENDING_REVIEW") {
           throw new ApiError(409, "diagnostic-offer-not-pending", "Seule une offre en attente de revue peut être publiée.");
@@ -133,11 +158,14 @@ module.exports = function createNexaAdminDiagnosticOfferFunctions(dependencies) 
         }
 
         const status = action === "PUBLISH" || action === "UPDATE_REQUIREMENTS" ? "PUBLISHED"
+          : action === "SET_CATALOG" ? cleanText(offer.publicationStatus, 40)
           : action === "REQUEST_CORRECTION" ? "NEEDS_CORRECTION"
             : action === "SUSPEND" ? "SUSPENDED"
               : action === "ARCHIVE" ? "ARCHIVED" : "REJECTED";
         if (action === "UPDATE_REQUIREMENTS") {
           transaction.update(offerRef, { resultRequirements, updatedAt: FieldValue.serverTimestamp() });
+        } else if (action === "SET_CATALOG") {
+          transaction.update(offerRef, { catalogExamId: catalogEntry.id, catalogCategoryName: catalogEntry.category, updatedAt: FieldValue.serverTimestamp() });
         } else {
           transaction.set(offerRef, {
             publicationStatus: status,
@@ -147,29 +175,34 @@ module.exports = function createNexaAdminDiagnosticOfferFunctions(dependencies) 
             reviewedAt: FieldValue.serverTimestamp(),
             updatedAt: FieldValue.serverTimestamp(),
             ...(resultRequirements ? { resultRequirements } : {}),
+            ...(catalogEntry ? { catalogExamId: catalogEntry.id, catalogCategoryName: catalogEntry.category } : {}),
           }, { merge: true });
         }
         transaction.create(auditRef, {
           actorUid: admin.uid,
-          action: action === "UPDATE_REQUIREMENTS" ? "diagnostic_offer_requirements_updated" : `diagnostic_offer_${action.toLowerCase()}`,
+          action: action === "UPDATE_REQUIREMENTS" ? "diagnostic_offer_requirements_updated"
+            : action === "SET_CATALOG" ? "diagnostic_offer_catalog_linked" : `diagnostic_offer_${action.toLowerCase()}`,
           resource: `diagnosticOffers/${offerId}`,
           providerType,
+          ...(catalogEntry ? { catalogExamId: catalogEntry.id } : {}),
           ...(resultRequirements ? { resultRequirements } : {}),
           createdAt: FieldValue.serverTimestamp(),
         });
-        return { providerUid: cleanText(offer.providerUid, 128), status, action };
+        return { providerUid: cleanText(offer.providerUid, 128), status, action, catalogLinked: Boolean(catalogEntry) };
       });
 
       if (outcome.providerUid) {
         const notification = {
           type: "diagnostic_offer_review",
           title: outcome.action === "UPDATE_REQUIREMENTS" ? "Exigences de résultat mises à jour"
+            : outcome.action === "SET_CATALOG" ? "Offre rapprochée du catalogue NEXA"
             : outcome.status === "PUBLISHED" ? "Offre publiée"
               : outcome.status === "NEEDS_CORRECTION" ? "Correction demandée"
                 : outcome.status === "SUSPENDED" ? "Offre suspendue"
                   : outcome.status === "ARCHIVED" ? "Offre archivée" : "Offre refusée",
           body: outcome.action === "UPDATE_REQUIREMENTS"
             ? "Les exigences mises à jour s’appliquent aux nouvelles commandes; les commandes existantes conservent leurs exigences initiales."
+            : outcome.action === "SET_CATALOG" ? "Votre offre est maintenant associée au catalogue de référence NEXA."
             : outcome.status === "PUBLISHED" ? "Votre offre est publiée dans le répertoire NEXA."
               : reason,
           url: "/espace-centre.html",
