@@ -1,5 +1,9 @@
 # Cartographie de parité Smart Cut Health → NEXA
 
+## Remboursements partiels et retours pharmacie — 29 décembre 2026
+
+`nexaAdminPartialServiceRefunds` et les files pharmacie, laboratoire et imagerie permettent maintenant à un admin de rembourser une partie du prix du service au Wallet NEXA, ou de consigner un remboursement cash déjà remis avec son reçu et un motif obligatoire. Le backend vérifie le paiement, plafonne le cumul au prix du service, garde les frais de transaction hors remboursement, garde un historique idempotent et inclut les montants partiels dans les synthèses financières. Pour la pharmacie, un admin peut enregistrer la quantité retournée d’une commande terminée; le retour est conservé dans `pharmacyQuarantinedReturns` et les mouvements de stock, sans incrément de produit ni lot vendable. La console affiche aussi le registre paginé de quarantaine. Functions NEXA ciblées publiées sur `nexaris-1339d`; GitHub Pages a publié le commit `cac071f` dans l’exécution `52559767045` (succès). Les routes publiques renvoient `401` sans authentification; aucun paiement ni document de commande de production n’a été créé ou modifié pendant la vérification.
+
 ## Espacement des visites médicales autour de minuit — 19 novembre 2026
 
 La réservation serveur calcule toujours la limite de cinq visites sur le jour civil d’Haïti, et cherche maintenant les conflits d’espacement dans une fenêtre de trois heures de chaque côté de ce jour. Chaque transaction verrouille le jour local du rendez-vous et le jour précédent; deux réservations de part et d’autre de minuit partagent donc un verrou et sont sérialisées. Trois scénarios pour l’émulateur sont ajoutés à `test:emulator` : refus à 00 h 30 après une visite finie à minuit, acceptation à 02 h exactement et réservation concurrente sur deux jours adjacents.
