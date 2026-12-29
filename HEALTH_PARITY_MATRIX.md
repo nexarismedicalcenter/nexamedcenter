@@ -1,5 +1,9 @@
 # Cartographie de parité Smart Cut Health → NEXA
 
+## Synthèse admin des consultations — 29 décembre 2026
+
+`nexaAdminConsultationSummary` agrège les rendez-vous par statut et les montants bruts HTG des services payés et frais NEXARIS sur une période inclusive maximale de 31 jours selon le calendrier haïtien. Le serveur lit uniquement les champs nécessaires par pages de 500; aucun identifiant patient ni contenu clinique n’est renvoyé, et les remboursements, commissions ou versements ne sont pas calculés. Le backend `7e8c9b8` a été publié dans `nexaris-1339d`; le registre liste la fonction et l’appel anonyme renvoie `401`. Le panneau est codé dans le dépôt admin, commit `a8467fb`, mais n’est pas encore publié : la page et le module publics actuels ne contiennent pas ce panneau. La vérification authentifiée reste à faire après publication.
+
 ## Seuil global des alertes de stock pharmacie — 29 décembre 2026
 
 Le dashboard admin propose un seuil par défaut de stock bas, compris entre 0 et 100 000. Une valeur définie sur un produit garde la priorité; 0 désactive seulement l’avertissement de stock bas par défaut, pas les ruptures. `nexaAdminPharmacySettings` vérifie Firebase Auth, App Check, l’UID NEXA admin et le débit, puis journalise les lectures et modifications dans `adminAuditLogs`. L’inventaire, le calcul agrégé et le scan d’alertes persistantes consomment cette même valeur; les documents d’alerte existants changent lors de la prochaine analyse complète. La fonction et les fonctions d’alerte ont été déployées dans `nexaris-1339d`; la fonction refuse une requête sans authentification (`401`). Le dashboard `99893cb` a été publié par Pages, workflow `52592893674` (succès); la page et son module renvoient `200` avec le réglage. Aucun réglage Firestore ni produit de production n’a été modifié pendant le déploiement.
