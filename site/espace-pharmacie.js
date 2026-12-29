@@ -286,6 +286,9 @@ function appendZoneField(container, labelText, value, type, field, required = tr
 function addDeliveryZone(zone = {}) {
   const row = document.createElement("div");
   row.className = "nexa-pharmacy-zone";
+  if (zone.centrallyPriced) {
+    row.append(makeText("p", "nexa-provider-help", `Tarif NEXARIS : ${formatMoney(zone.feeHTG)} pour le premier article + ${formatMoney(zone.additionalUnitFee)} par article supplémentaire${zone.centralZoneActive === false ? " · zone centrale suspendue" : ""}.`));
+  }
   appendZoneField(row, "Département", zone.department || "", "text", "department");
   appendZoneField(row, "Commune", zone.commune || "", "text", "commune");
   appendZoneField(row, "Frais de livraison (HTG)", zone.feeHTG ?? 0, "number", "feeHTG");
@@ -425,7 +428,9 @@ function renderProduct(product) {
   card.append(top, makeText("span", "", `Stock vendable : ${product.availableStock || 0} · Réservé : ${product.reservedStock || 0} · ${product.deliveryMode === "both" ? "Retrait ou livraison" : product.deliveryMode === "delivery" ? "Livraison" : "Retrait"}${product.coldChainRequired ? " · Chaîne du froid" : ""}`));
   if (product.reviewReason) card.append(makeText("span", "nexa-provider-error", `Motif NEXA : ${product.reviewReason}`));
   if (Array.isArray(product.deliveryZones) && product.deliveryZones.some((zone) => zone.active)) {
-    card.append(makeText("span", "", `Zones : ${product.deliveryZones.filter((zone) => zone.active).map((zone) => `${zone.commune} (${formatMoney(zone.feeHTG)})`).join(" · ")}`));
+    card.append(makeText("span", "", `Zones : ${product.deliveryZones.filter((zone) => zone.active).map((zone) => zone.centrallyPriced
+      ? `${zone.commune} (tarif NEXARIS : ${formatMoney(zone.feeHTG)} + ${formatMoney(zone.additionalUnitFee)} par article supplémentaire; ${zone.etaLabel})`
+      : `${zone.commune} (${formatMoney(zone.feeHTG)}; ${zone.etaLabel})`).join(" · ")}`));
   }
   const lots = document.createElement("ul");
   lots.className = "nexa-pharmacy-lots";

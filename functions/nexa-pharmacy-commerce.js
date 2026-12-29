@@ -4,6 +4,7 @@ const { createHash, randomBytes } = require("node:crypto");
 const { onRequest } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { loadMedicineReferences, isAllowedMedicineReference } = require("./nexa-medicine-references");
+const { normalizedDeliveryLocation, deliveryZoneDocumentId, calculateManagedDeliveryFee } = require("./nexa-pharmacy-delivery");
 
 const REGION = "us-east4";
 const HOLD_MINUTES = 30;
@@ -215,6 +216,31 @@ function pharmacyDeliveryConfiguration(input, coldChainRequired) {
   return { mode, zones };
 }
 
+function projectDeliveryZones(rawZones, managedDeliveryZones, includeInactive = false) {
+  return (Array.isArray(rawZones) ? rawZones : []).slice(0, 30).flatMap((zone) => {
+    if (!zone || typeof zone !== "object" || (!includeInactive && zone.active === false)) return [];
+    const department = clean(zone.department, 80);
+    const commune = clean(zone.commune, 80);
+    const managed = managedDeliveryZones.get(deliveryZoneDocumentId(department, commune));
+    if (managed && (!managed.active || !Number.isSafeInteger(managed.deliveryFee) || !Number.isSafeInteger(managed.additionalUnitFee) || !clean(managed.etaLabel, 80))) {
+      if (!includeInactive) return [];
+      return department && commune ? [{
+        department, commune, feeHTG: Number.isSafeInteger(managed.deliveryFee) ? managed.deliveryFee : 0,
+        additionalUnitFee: Number.isSafeInteger(managed.additionalUnitFee) ? managed.additionalUnitFee : 0,
+        etaLabel: clean(managed.etaLabel, 80) || clean(zone.etaLabel, 80), active: zone.active !== false, centrallyPriced: true, centralZoneActive: false,
+      }] : [];
+    }
+    if (managed && managed.active) {
+      return department && commune ? [{ department, commune, feeHTG: managed.deliveryFee, additionalUnitFee: managed.additionalUnitFee, etaLabel: managed.etaLabel, active: zone.active !== false, centrallyPriced: true }] : [];
+    }
+    const feeHTG = Number(zone.feeHTG);
+    const etaLabel = clean(zone.etaLabel, 80);
+    return department && commune && Number.isSafeInteger(feeHTG) && feeHTG >= 0 && feeHTG <= 100_000 && etaLabel
+      ? [{ department, commune, feeHTG, additionalUnitFee: 0, etaLabel, active: zone.active !== false, centrallyPriced: false }]
+      : [];
+  });
+}
+
 function medicationLines(prescription) {
   return (Array.isArray(prescription?.medications) ? prescription.medications : []).slice(0, 100).map((raw, index) => {
     const item = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
@@ -302,6 +328,16 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
           const profile = provider.get("profile") && typeof provider.get("profile") === "object" ? provider.get("profile") : {};
           return [provider.id, { name: clean(profile.name || profile.displayName || provider.get("displayName"), 120) || "Pharmacie NEXA", commune: clean(profile.commune, 80), department: clean(profile.department, 80) }];
         }));
+      const managedDeliverySnapshot = await db.collection("nexaPharmacyDeliveryZones").limit(300).get();
+      const managedDeliveryZones = new Map(managedDeliverySnapshot.docs.map((document) => {
+        const source = document.data() || {};
+        return [document.id, {
+          department: clean(source.department, 80), commune: clean(source.commune, 80),
+          deliveryFee: Number.isSafeInteger(source.deliveryFee) && source.deliveryFee >= 0 && source.deliveryFee <= 100_000 ? source.deliveryFee : null,
+          additionalUnitFee: Number.isSafeInteger(source.additionalUnitFee) && source.additionalUnitFee >= 0 && source.additionalUnitFee <= 100_000 ? source.additionalUnitFee : null,
+          etaLabel: clean(source.etaLabel, 80), active: source.active === true,
+        }];
+      }));
       const products = productDocs.flatMap((doc) => {
         const data = doc.data() || {};
         const providerUid = clean(data.providerUid, 128);
@@ -317,15 +353,7 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
           promotion: activeProductPromotion(data, doc.id, Number.isSafeInteger(price) ? price : 0),
           deliveryMode: ["delivery", "both"].includes(String(data.deliveryMode)) ? data.deliveryMode : "pickup",
           coldChainRequired: data.coldChainRequired === true,
-          deliveryZones: Array.isArray(data.deliveryZones) ? data.deliveryZones.slice(0, 30).flatMap((zone) => {
-            if (!zone || typeof zone !== "object" || zone.active === false) return [];
-            const department = clean(zone.department, 80);
-            const commune = clean(zone.commune, 80);
-            const feeHTG = Number(zone.feeHTG);
-            return department && commune && Number.isSafeInteger(feeHTG) && feeHTG >= 0 && feeHTG <= 100_000
-              ? [{ department, commune, feeHTG, etaLabel: clean(zone.etaLabel, 80) }]
-              : [];
-          }) : [],
+          deliveryZones: projectDeliveryZones(data.deliveryZones, managedDeliveryZones),
         };
         const searchable = normalized([product.name, product.dci, product.dosage, product.route, product.pharmaceuticalForm, product.pharmacyName, product.commune, product.department].join(" "));
         return provider && data.publicationStatus === "PUBLISHED" && data.active === true && product.price > 0 && product.stock > 0 &&
@@ -358,10 +386,20 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
 
       if (req.method === "GET") {
         await enforceUserRateLimit(user.uid, "pharmacy-products-read", 60, 60_000);
-        const [snapshot, medicineReferences] = await Promise.all([
+        const [snapshot, medicineReferences, managedSnapshot] = await Promise.all([
           db.collection("pharmacyProducts").where("providerUid", "==", user.uid).limit(200).get(),
           loadMedicineReferences(db),
+          db.collection("nexaPharmacyDeliveryZones").limit(300).get(),
         ]);
+        const managedDeliveryZones = new Map(managedSnapshot.docs.map((document) => {
+          const source = document.data() || {};
+          return [document.id, {
+            department: clean(source.department, 80), commune: clean(source.commune, 80),
+            deliveryFee: Number.isSafeInteger(source.deliveryFee) && source.deliveryFee >= 0 && source.deliveryFee <= 100_000 ? source.deliveryFee : null,
+            additionalUnitFee: Number.isSafeInteger(source.additionalUnitFee) && source.additionalUnitFee >= 0 && source.additionalUnitFee <= 100_000 ? source.additionalUnitFee : null,
+            etaLabel: clean(source.etaLabel, 80), active: source.active === true,
+          }];
+        }));
         const products = snapshot.docs.map((doc) => {
           const data = doc.data() || {};
           const lots = normalizedLots(data);
@@ -371,10 +409,7 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
             regulatoryCategory: clean(data.regulatoryCategory, 40), prescriptionRequired: data.prescriptionRequired === true,
             publicDescription: clean(data.publicDescription, 700), manufacturer: clean(data.manufacturer, 120), price: safeInteger(data.price, 1, 10_000_000),
             deliveryMode: ["delivery", "both"].includes(String(data.deliveryMode)) ? data.deliveryMode : "pickup",
-            deliveryZones: Array.isArray(data.deliveryZones) ? data.deliveryZones.slice(0, 30).map((zone) => ({
-              department: clean(zone?.department, 80), commune: clean(zone?.commune, 80), feeHTG: safeInteger(zone?.feeHTG, 0, 100_000),
-              etaLabel: clean(zone?.etaLabel, 80), active: zone?.active !== false,
-            })) : [],
+            deliveryZones: projectDeliveryZones(data.deliveryZones, managedDeliveryZones, true),
             coldChainRequired: data.coldChainRequired === true,
             stock: stockSummary(lots).stock, reservedStock: stockSummary(lots).reservedStock,
             availableStock: availableStock(lots),
@@ -612,6 +647,9 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
       if (!PAYMENT_REFERENCE_PATTERN.test(paymentRef)) throw new ApiError(500, "payment-reference-failed", "La commande ne peut pas être créée.");
       const paymentRefDoc = db.collection("paymentIntents").doc(paymentRef);
       const requestRef = db.collection("pharmacyOrderRequests").doc(createHash("sha256").update(`${user.uid}|${requestId}`).digest("hex"));
+      const deliveryZoneRef = deliveryMethod === "delivery"
+        ? db.collection("nexaPharmacyDeliveryZones").doc(deliveryZoneDocumentId(deliveryAddress.department, deliveryAddress.commune))
+        : null;
       const auditRef = db.collection("adminAuditLogs").doc();
       const eventRef = db.collection("nexaOrderEvents").doc();
       const movementRefs = items.map((_, index) => db.collection("pharmacyStockMovements").doc(`${orderRef.id}__reservation__${index}`));
@@ -620,15 +658,18 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
       const feePolicy = await getTransactionFeePolicy("pharmacy");
 
       const result = await db.runTransaction(async (transaction) => {
-        const reads = await Promise.all([
-          transaction.get(patientRef), transaction.get(providerRef), ...productRefs.map((ref) => transaction.get(ref)),
-          ...(prescriptionRef ? [transaction.get(prescriptionRef)] : []), transaction.get(requestRef),
-        ]);
+        const readRefs = [patientRef, providerRef, ...productRefs];
+        if (prescriptionRef) readRefs.push(prescriptionRef);
+        if (deliveryZoneRef) readRefs.push(deliveryZoneRef);
+        readRefs.push(requestRef);
+        const reads = await Promise.all(readRefs.map((ref) => transaction.get(ref)));
         const patientSnapshot = reads[0];
         const providerSnapshot = reads[1];
         const productSnapshots = reads.slice(2, 2 + items.length);
-        const prescriptionSnapshot = prescriptionRef ? reads[2 + items.length] : null;
-        const prior = reads[reads.length - 1];
+        let nextReadIndex = 2 + items.length;
+        const prescriptionSnapshot = prescriptionRef ? reads[nextReadIndex++] : null;
+        const managedDeliverySnapshot = deliveryZoneRef ? reads[nextReadIndex++] : null;
+        const prior = reads[nextReadIndex];
         if (prior.exists) {
           if (prior.get("uid") !== user.uid || prior.get("fingerprint") !== fingerprint) throw new ApiError(409, "order-request-conflict", "Cette référence a déjà servi pour une autre commande. Actualisez le catalogue.");
           const saved = prior.get("response");
@@ -643,8 +684,19 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
         if (prescription && prescriptionExpired(prescription.expiresAt)) throw new ApiError(409, "prescription-expired", "Cette ordonnance a expiré.");
         const prescribedLines = prescription ? medicationLines(prescription) : [];
         const usedLines = new Set();
+        const managedDeliveryZone = managedDeliverySnapshot?.exists ? managedDeliverySnapshot.data() || {} : null;
+        if (managedDeliveryZone && (managedDeliveryZone.active !== true ||
+          normalizedDeliveryLocation(managedDeliveryZone.department) !== normalizedDeliveryLocation(deliveryAddress.department) ||
+          normalizedDeliveryLocation(managedDeliveryZone.commune) !== normalizedDeliveryLocation(deliveryAddress.commune) ||
+          !Number.isSafeInteger(managedDeliveryZone.deliveryFee) || managedDeliveryZone.deliveryFee < 0 || managedDeliveryZone.deliveryFee > 100_000 ||
+          !Number.isSafeInteger(managedDeliveryZone.additionalUnitFee) || managedDeliveryZone.additionalUnitFee < 0 || managedDeliveryZone.additionalUnitFee > 100_000 ||
+          !clean(managedDeliveryZone.etaLabel, 80))) {
+          throw new ApiError(409, "delivery-zone-disabled", "La zone n’est pas ouverte à la livraison. Choisissez le retrait ou une commune disponible.");
+        }
         let subtotal = 0;
         let deliveryFee = 0;
+        let deliveryEtaLabel = "";
+        let deliveryAdditionalUnits = 0;
         let requiresPrescription = false;
         let promotionSavings = 0;
         let promotionCodeMatched = false;
@@ -680,10 +732,13 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
             const zones = Array.isArray(product.deliveryZones) ? product.deliveryZones : [];
             const zone = zones.find((candidate) => candidate && candidate.active !== false && normalized(candidate.department) === normalized(deliveryAddress.department) && normalized(candidate.commune) === normalized(deliveryAddress.commune));
             const zoneFee = Number(zone?.feeHTG);
-            if (!zone || !Number.isSafeInteger(zoneFee) || zoneFee < 0 || zoneFee > 100_000 || !clean(zone.etaLabel, 80)) {
+            if (!zone || (!managedDeliveryZone && (!Number.isSafeInteger(zoneFee) || zoneFee < 0 || zoneFee > 100_000 || !clean(zone.etaLabel, 80)))) {
               throw new ApiError(409, "delivery-zone-unavailable", `La pharmacie ne livre pas « ${clean(deliveryAddress.commune, 80)} » pour « ${clean(product.name, 100) || "ce produit"} ». Vérifiez les zones ou choisissez le retrait.`);
             }
-            deliveryFee = Math.max(deliveryFee, zoneFee);
+            if (!managedDeliveryZone) {
+              deliveryFee = Math.max(deliveryFee, zoneFee);
+              deliveryEtaLabel ||= clean(zone.etaLabel, 80);
+            }
           }
 
           const required = product.prescriptionRequired === true || product.regulatoryCategory !== "OTC";
@@ -711,6 +766,16 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
         if (requiresPrescription && !prescriptionId) throw new ApiError(403, "valid-prescription-required", "Sélectionnez une ordonnance NEXA validée avant de commander ces médicaments.");
         if (!requiresPrescription && prescriptionId) throw new ApiError(400, "unexpected-prescription", "Retirez l’ordonnance ou choisissez un produit qui la requiert.");
         if (subtotal < 1) throw new ApiError(400, "order-total-invalid", "Le total de la commande n’est pas valide.");
+        if (deliveryMethod === "delivery" && managedDeliveryZone) {
+          const totalUnits = items.reduce((sum, item) => sum + item.quantity, 0);
+          const calculatedDelivery = calculateManagedDeliveryFee(managedDeliveryZone, totalUnits);
+          if (!calculatedDelivery || calculatedDelivery.deliveryFee > 10_000_000) {
+            throw new ApiError(409, "delivery-fee-invalid", "Le tarif de cette zone dépasse le montant de commande autorisé.");
+          }
+          deliveryFee = calculatedDelivery.deliveryFee;
+          deliveryAdditionalUnits = calculatedDelivery.additionalUnits;
+          deliveryEtaLabel = clean(managedDeliveryZone.etaLabel, 80);
+        }
         const amount = subtotal + deliveryFee;
         if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10_000_000) throw new ApiError(400, "order-total-invalid", "Le total de la commande dépasse la limite autorisée.");
         const amounts = calculateTransactionAmounts(amount, feePolicy);
@@ -722,7 +787,17 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
           kind: "pharmacy", workflowVersion: "pharmacy-commerce-v1", orderNumber,
           patientUid: user.uid, patientNumber: patientSnapshot.get("patientNumber"), providerUid: pharmacyUid, providerType: "pharmacy", providerName,
           items: orderLines, ...(prescriptionId ? { prescriptionId } : {}), ...(promotionCodeMatched ? { promotionCode } : {}),
-          subtotal, ...(promotionSavings > 0 ? { promotionSavings } : {}), deliveryFee, deliveryMethod, ...(deliveryAddress ? { deliveryAddress } : {}), amount,
+          subtotal, ...(promotionSavings > 0 ? { promotionSavings } : {}), deliveryFee, deliveryMethod,
+          ...(deliveryAddress ? { deliveryAddress } : {}),
+          ...(deliveryMethod === "delivery" ? {
+            deliveryZoneId: deliveryZoneRef.id,
+            deliveryPricingMode: managedDeliveryZone ? "NEXA_CENTRAL_ZONE" : "PHARMACY_PRODUCT_ZONE",
+            deliveryBaseFee: managedDeliveryZone ? managedDeliveryZone.deliveryFee : deliveryFee,
+            deliveryAdditionalUnitFee: managedDeliveryZone ? managedDeliveryZone.additionalUnitFee : 0,
+            deliveryAdditionalUnits: managedDeliveryZone ? deliveryAdditionalUnits : 0,
+            deliveryEtaLabel,
+          } : {}),
+          amount,
           transactionFee: amounts.feeAmount, transactionFeeRateBps: amounts.feeRateBps, transactionFeeRecipient: "NEXARIS", totalAmount: amounts.totalAmount,
           currency: "HTG", paymentMethod: "MONCASH", paymentStatus: "PENDING", status: "PENDING_PAYMENT", settlementStatus: "PENDING",
           holdExpiresAt, moncashPaymentRef: paymentRef, createdAt: now, updatedAt: now,
@@ -741,7 +816,8 @@ module.exports = function createNexaPharmacyCommerceFunctions(dependencies) {
         transaction.create(auditRef, { actorUid: user.uid, action: "pharmacy_order_created", resource: orderRef.path, createdAt: now });
         const response = {
           orderId: orderRef.id, orderNumber, providerName, providerUid: pharmacyUid, subtotal, ...(promotionSavings > 0 ? { promotionSavings } : {}),
-          ...(promotionCodeMatched ? { promotionCodeApplied: true } : {}), deliveryFee, amount, transactionFee: amounts.feeAmount,
+          ...(promotionCodeMatched ? { promotionCodeApplied: true } : {}), deliveryFee,
+          ...(deliveryEtaLabel ? { deliveryEtaLabel } : {}), amount, transactionFee: amounts.feeAmount,
           totalAmount: amounts.totalAmount, transactionFeeRateBps: amounts.feeRateBps, feeRecipient: "NEXARIS", currency: "HTG",
           paymentRequired: true, paymentRef, holdExpiresAt,
         };

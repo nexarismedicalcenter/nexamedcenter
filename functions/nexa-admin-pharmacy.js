@@ -4,6 +4,7 @@ const { onRequest } = require("firebase-functions/v2/https");
 const { FieldPath } = require("firebase-admin/firestore");
 const { createHash } = require("node:crypto");
 const { parseNexaLocalDateRange } = require("./nexa-admin-date");
+const { deliveryZoneDocumentId } = require("./nexa-pharmacy-delivery");
 const { cleanReference, normalizeMedicineReferences, loadMedicineReferences } = require("./nexa-medicine-references");
 
 const REGION = "us-east4";
@@ -316,6 +317,85 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
       if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
       logger.error("NEXA admin pharmacy settings failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
       return fail(res, 500, "admin-pharmacy-settings-unavailable", "Les réglages pharmacie ne sont pas accessibles.");
+    }
+  });
+
+  const nexaAdminPharmacyDeliveryZones = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (!["GET", "POST"].includes(req.method)) { res.set("Allow", "GET, POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    if (req.method === "POST" && ((Number(req.get("Content-Length")) || 0) > 4_096 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 4_096))) {
+      return fail(res, 413, "request-too-large", "La zone de livraison dépasse la taille autorisée.");
+    }
+    try {
+      const admin = await requireNexaPharmacyAdmin(req, req.method === "GET" ? "admin-pharmacy-delivery-zones-read" : "admin-pharmacy-delivery-zone-save", req.method === "GET" ? 30 : 20);
+      const collection = db.collection("nexaPharmacyDeliveryZones");
+      res.set("Cache-Control", "no-store, max-age=0");
+      if (req.method === "GET") {
+        const snapshot = await collection.select("department", "commune", "deliveryFee", "additionalUnitFee", "etaLabel", "active", "createdAt", "updatedAt").limit(300).get();
+        const zones = snapshot.docs.map((document) => {
+          const source = document.data() || {};
+          return {
+            id: document.id,
+            department: clean(source.department, 80),
+            commune: clean(source.commune, 80),
+            deliveryFee: Number.isSafeInteger(source.deliveryFee) && source.deliveryFee >= 0 && source.deliveryFee <= 100_000 ? source.deliveryFee : 0,
+            additionalUnitFee: Number.isSafeInteger(source.additionalUnitFee) && source.additionalUnitFee >= 0 && source.additionalUnitFee <= 100_000 ? source.additionalUnitFee : 0,
+            etaLabel: clean(source.etaLabel, 80),
+            active: source.active === true,
+            createdAt: isoDate(source.createdAt),
+            updatedAt: isoDate(source.updatedAt),
+          };
+        }).sort((left, right) => left.department.localeCompare(right.department, "fr-HT") || left.commune.localeCompare(right.commune, "fr-HT"));
+        await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "pharmacy_delivery_zones_listed", resultCount: zones.length, createdAt: FieldValue.serverTimestamp() });
+        return res.status(200).json({ ok: true, zones });
+      }
+
+      const body = getBody(req);
+      const allowedFields = new Set(["zoneId", "department", "commune", "deliveryFee", "additionalUnitFee", "etaLabel", "active"]);
+      if (!body || Object.keys(body).some((key) => !allowedFields.has(key))) {
+        throw new ApiError(400, "invalid-delivery-zone", "Les champs de la zone ne sont pas valides.");
+      }
+      const department = clean(body.department, 80);
+      const commune = clean(body.commune, 80);
+      const etaLabel = clean(body.etaLabel, 80);
+      const deliveryFee = body.deliveryFee;
+      const additionalUnitFee = body.additionalUnitFee;
+      const zoneId = deliveryZoneDocumentId(department, commune);
+      const requestedId = clean(body.zoneId, 64);
+      if (!department || !commune || !etaLabel || !Number.isSafeInteger(deliveryFee) || deliveryFee < 0 || deliveryFee > 100_000 ||
+        !Number.isSafeInteger(additionalUnitFee) || additionalUnitFee < 0 || additionalUnitFee > 100_000 || typeof body.active !== "boolean" ||
+        (body.zoneId !== undefined && requestedId !== zoneId)) {
+        throw new ApiError(400, "invalid-delivery-zone", "Saisissez un département, une commune, un délai, des frais entiers de 0 à 100 000 HTG et un état valide.");
+      }
+      const zoneRef = collection.doc(zoneId);
+      const auditRef = db.collection("adminAuditLogs").doc();
+      const result = await db.runTransaction(async (transaction) => {
+        const existing = await transaction.get(zoneRef);
+        if (requestedId && !existing.exists) throw new ApiError(404, "delivery-zone-not-found", "Cette zone n’existe plus. Actualisez la liste.");
+        if (!requestedId && existing.exists) throw new ApiError(409, "delivery-zone-already-exists", "Cette commune a déjà un tarif central. Modifiez la zone existante.");
+        const now = FieldValue.serverTimestamp();
+        const zone = {
+          department, commune, deliveryFee, additionalUnitFee, etaLabel, active: body.active,
+          ...(existing.exists ? {} : { createdAt: now }), updatedAt: now, updatedByUid: admin.uid,
+        };
+        transaction.set(zoneRef, zone, { merge: true });
+        transaction.create(auditRef, {
+          actorUid: admin.uid,
+          action: existing.exists ? "pharmacy_delivery_zone_updated" : "pharmacy_delivery_zone_created",
+          resource: zoneRef.path,
+          deliveryFee,
+          additionalUnitFee,
+          active: body.active,
+          createdAt: now,
+        });
+        return { id: zoneId, department, commune, deliveryFee, additionalUnitFee, etaLabel, active: body.active };
+      });
+      return res.status(200).json({ ok: true, zone: result });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA admin pharmacy delivery zones failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-pharmacy-delivery-zones-unavailable", "Les zones de livraison pharmacie ne sont pas accessibles.");
     }
   });
 
@@ -1661,5 +1741,5 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
-  return { nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacySettings, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
+  return { nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacySettings, nexaAdminPharmacyDeliveryZones, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
 };

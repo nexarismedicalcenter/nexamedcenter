@@ -339,9 +339,13 @@ function pharmacyCartDeliveryZones() {
     const matches = pharmacyCart.slice(1).map((item) => (Array.isArray(item.deliveryZones) ? item.deliveryZones : []).find((candidate) =>
       candidate && candidate.active !== false && JSON.stringify([normalizedDeliveryLocation(candidate.department), normalizedDeliveryLocation(candidate.commune)]) === key));
     if (matches.some((match) => !match)) return [];
+    const baseFee = Math.max(Number(zone.feeHTG) || 0, ...matches.map((match) => Number(match.feeHTG) || 0));
+    const additionalUnitFee = Math.max(Number(zone.additionalUnitFee) || 0, ...matches.map((match) => Number(match.additionalUnitFee) || 0));
+    const totalUnits = pharmacyCart.reduce((sum, item) => sum + (Number.isSafeInteger(item.quantity) && item.quantity > 0 ? item.quantity : 0), 0);
     return [{
       department: zone.department, commune: zone.commune,
-      feeHTG: Math.max(Number(zone.feeHTG) || 0, ...matches.map((match) => Number(match.feeHTG) || 0)),
+      feeHTG: baseFee + additionalUnitFee * Math.max(0, totalUnits - 1),
+      baseFeeHTG: baseFee, additionalUnitFee,
       etaLabel: zone.etaLabel || "Délai à confirmer",
     }];
   });
@@ -369,7 +373,7 @@ function updatePharmacyDeliveryForm() {
   else if (isDelivery) {
     const selectedZone = eligibleZones.find((zone) => JSON.stringify([zone.department, zone.commune]) === pharmacyDeliveryZone.value);
     pharmacyDeliveryNote.textContent = selectedZone
-      ? `Livraison ${selectedZone.commune} · ${formatMoney(selectedZone.feeHTG)} · Les frais de transaction s’appliquent au montant incluant la livraison et également au Wallet NEXA.`
+      ? `Livraison ${selectedZone.commune} · ${formatMoney(selectedZone.baseFeeHTG)} pour le premier article${selectedZone.additionalUnitFee ? ` + ${formatMoney(selectedZone.additionalUnitFee)} par article additionnel` : ""} · total livraison du panier : ${formatMoney(selectedZone.feeHTG)} · ${selectedZone.etaLabel}. Les frais de transaction s’appliquent aussi à la livraison et au Wallet NEXA.`
       : "Choisissez une commune pour confirmer les frais de livraison. Les frais de transaction s’appliquent également au Wallet NEXA.";
   } else pharmacyDeliveryNote.textContent = "Retrait en pharmacie · Les frais de transaction s’appliquent également au Wallet NEXA.";
 }
@@ -545,7 +549,8 @@ async function createPharmacyOrder() {
     pharmacyCheckoutCreate.hidden = true;
     const deliverySummary = Number(result.deliveryFee) > 0 ? ` · livraison : ${formatMoney(result.deliveryFee)}` : "";
     const promotionSummary = Number(result.promotionSavings) > 0 ? ` · réduction : ${formatMoney(result.promotionSavings)}` : "";
-    pharmacyCheckoutStatus.textContent = `Commande ${result.orderNumber} créée. Produits : ${formatMoney(result.subtotal)}${promotionSummary}${deliverySummary} · frais de transaction : ${formatMoney(result.transactionFee)} · total à payer : ${formatMoney(result.totalAmount)}. Les frais ne sont pas remboursables.`;
+    const deliveryEtaSummary = result.deliveryEtaLabel ? ` · délai de livraison : ${result.deliveryEtaLabel}` : "";
+    pharmacyCheckoutStatus.textContent = `Commande ${result.orderNumber} créée. Produits : ${formatMoney(result.subtotal)}${promotionSummary}${deliverySummary}${deliveryEtaSummary} · frais de transaction : ${formatMoney(result.transactionFee)} · total à payer : ${formatMoney(result.totalAmount)}. Les frais ne sont pas remboursables.`;
     const openOrders = element("a", "nexa-catalog-card__action", "Choisir Wallet ou MonCash");
     openOrders.href = "./espace-patient.html#commandes";
     pharmacyCheckoutStatus.after(openOrders);
@@ -1194,6 +1199,10 @@ function renderPharmacyProduct(product) {
   if (product.prescriptionRequired) details.append(element("p", "nexa-catalog-offer__provider", "Une ordonnance NEXA validée est obligatoire."));
   if (pharmacyDeliveryEnabled && ["delivery", "both"].includes(product.deliveryMode) && !product.coldChainRequired && Array.isArray(product.deliveryZones) && product.deliveryZones.length) {
     details.append(element("p", "nexa-catalog-offer__provider", `Livraison disponible dans ${product.deliveryZones.length} zone${product.deliveryZones.length === 1 ? "" : "s"}`));
+    const zone = product.deliveryZones[0];
+    if (zone) details.append(element("p", "nexa-catalog-offer__provider", zone.centrallyPriced
+      ? `Tarif NEXARIS : ${formatMoney(zone.feeHTG)} pour la première unité, puis ${formatMoney(zone.additionalUnitFee)} par unité supplémentaire.`
+      : `Tarif de livraison indiqué par la pharmacie : ${formatMoney(zone.feeHTG)}.`));
   }
   const footer = element("div", "health-medicine-footer");
   const displayedPrice = product.promotion && Number.isSafeInteger(product.promotion.unitPrice) ? product.promotion.unitPrice : product.price;
