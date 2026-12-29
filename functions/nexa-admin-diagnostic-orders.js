@@ -61,12 +61,28 @@ module.exports = function createNexaAdminDiagnosticOrderFunctions(dependencies) 
         throw new ApiError(400, "invalid-request", "La demande n’est pas valide.");
       }
       if (!body || typeof body !== "object" || Array.isArray(body) ||
-        Object.keys(body).some((key) => !["action", "type", "cursor", "from", "to"].includes(key))) {
+        Object.keys(body).some((key) => !["action", "type", "cursor", "from", "to", "orderId"].includes(key))) {
         throw new ApiError(400, "invalid-request", "La demande n’est pas valide.");
       }
 
       const action = cleanText(body.action, 20).toUpperCase();
+      if (action === "STATUS_TIMELINE") {
+        if (["type", "cursor", "from", "to"].some((key) => body[key] !== undefined)) throw new ApiError(400, "invalid-request", "Les champs de suivi ne correspondent pas à l’action demandée.");
+        const orderId = cleanText(body.orderId, 200);
+        if (!/^[A-Za-z0-9_-]{10,200}$/.test(orderId)) throw new ApiError(400, "invalid-order-id", "La référence de commande n’est pas valide.");
+        const orderSnapshot = await db.collection("nexaOrders").doc(orderId).get();
+        if (!orderSnapshot.exists || !ORDER_KINDS.has(String(orderSnapshot.get("kind") || ""))) throw new ApiError(404, "diagnostic-order-not-found", "La commande diagnostique est introuvable.");
+        const eventSnapshot = await db.collection("nexaOrderEvents").where("orderId", "==", orderId).limit(50).get();
+        const timeline = eventSnapshot.docs.map((document) => {
+          const event = document.data() || {};
+          return { fromStatus: cleanText(event.fromStatus, 40), toStatus: cleanText(event.toStatus, 40), action: cleanText(event.action, 40), createdAt: safeDate(event.createdAt) };
+        }).sort((left, right) => Date.parse(left.createdAt || "") - Date.parse(right.createdAt || ""));
+        await db.collection("adminAuditLogs").doc().create({ actorUid: admin.uid, action: "admin_diagnostic_order_timeline_viewed", resource: orderSnapshot.ref.path, eventCount: timeline.length, createdAt: FieldValue.serverTimestamp() });
+        res.set("Cache-Control", "no-store, max-age=0");
+        return res.status(200).json({ ok: true, orderId, timeline });
+      }
       if (action !== "LIST") throw new ApiError(400, "invalid-action", "L’action demandée n’est pas valide.");
+      if (body.orderId !== undefined) throw new ApiError(400, "invalid-request", "La référence de commande n’est pas utilisée pour cette action.");
       const type = cleanText(body.type, 20) || "all";
       if (!["all", ...ORDER_KINDS].includes(type)) throw new ApiError(400, "invalid-order-type", "Le filtre de commandes n’est pas valide.");
       if ((body.from !== undefined && typeof body.from !== "string") || (body.to !== undefined && typeof body.to !== "string")) {
