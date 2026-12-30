@@ -1495,6 +1495,103 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     return res.status(200).json({ ok: true, uid, ...outcome });
   });
 
+  const nexaAdminDoctorPricing = requestHandler({ methods: ["GET", "POST"], action: "admin-doctor-pricing", limit: 30, maxBytes: 12_000 }, async (req, res, admin) => {
+    const collection = db.collection("providerProfiles");
+    if (req.method === "GET") {
+      const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
+      if (rawCursor && (!/^[A-Za-z0-9:_-]{8,128}$/.test(rawCursor) || rawCursor.includes("/"))) {
+        throw new ApiError(400, "invalid-doctor-pricing-cursor", "Le repère des tarifs médecins n’est pas valide.");
+      }
+      let query = collection.where("type", "==", "doctor").orderBy(FieldPath.documentId());
+      if (rawCursor) query = query.startAfter(collection.doc(rawCursor));
+      const snapshot = await query.limit(ADMIN_REVIEW_PAGE_SIZE + 1).get();
+      const hasMore = snapshot.docs.length > ADMIN_REVIEW_PAGE_SIZE;
+      const page = snapshot.docs.slice(0, ADMIN_REVIEW_PAGE_SIZE);
+      const doctors = page
+        .filter((doc) => doc.get("status") === "verified" && doc.get("clinicalCredentialsVerified") === true)
+        .map((doc) => {
+          const profile = doc.get("profile") && typeof doc.get("profile") === "object" && !Array.isArray(doc.get("profile"))
+            ? doc.get("profile")
+            : {};
+          return {
+            uid: doc.id,
+            name: cleanNursingText(profile.name, 120),
+            specialty: cleanNursingText(profile.specialty, 100),
+            indicativeFee: Number.isSafeInteger(profile.indicativeFee) && profile.indicativeFee > 0 && profile.indicativeFee <= 10_000_000
+              ? profile.indicativeFee
+              : null,
+            publiclyListed: doc.get("publiclyListed") === true,
+          };
+        });
+      await db.collection("adminAuditLogs").doc().create({
+        actorUid: admin.uid,
+        action: "doctor_pricing_listed",
+        resultCount: doctors.length,
+        cursorUsed: Boolean(rawCursor),
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      return res.status(200).json({
+        ok: true,
+        doctors,
+        hasMore,
+        nextCursor: hasMore ? page[page.length - 1]?.id || null : null,
+      });
+    }
+
+    const body = getRequestBody(req);
+    const uid = cleanString(body?.uid, 128);
+    const nextFee = body?.indicativeFee;
+    const expectedFee = body?.expectedIndicativeFee;
+    if (!/^[A-Za-z0-9_-]{8,128}$/.test(uid) || body?.confirmed !== true ||
+      !Number.isSafeInteger(nextFee) || nextFee < 1 || nextFee > 10_000_000 ||
+      !(expectedFee === null || (Number.isSafeInteger(expectedFee) && expectedFee >= 1 && expectedFee <= 10_000_000))) {
+      throw new ApiError(400, "invalid-doctor-pricing-update", "Confirmez un tarif entier valide pour un médecin NEXARIS.");
+    }
+    const providerRef = collection.doc(uid);
+    const auditRef = db.collection("adminAuditLogs").doc();
+    let previousFee = null;
+    let changed = false;
+    await db.runTransaction(async (transaction) => {
+      const providerSnapshot = await transaction.get(providerRef);
+      if (!providerSnapshot.exists || providerSnapshot.get("type") !== "doctor" || providerSnapshot.get("status") !== "verified" ||
+        providerSnapshot.get("clinicalCredentialsVerified") !== true) {
+        throw new ApiError(404, "verified-doctor-not-found", "Ce médecin vérifié n’est plus disponible.");
+      }
+      const currentProfile = providerSnapshot.get("profile") && typeof providerSnapshot.get("profile") === "object" && !Array.isArray(providerSnapshot.get("profile"))
+        ? providerSnapshot.get("profile")
+        : {};
+      previousFee = Number.isSafeInteger(currentProfile.indicativeFee) && currentProfile.indicativeFee > 0 && currentProfile.indicativeFee <= 10_000_000
+        ? currentProfile.indicativeFee
+        : null;
+      if (previousFee !== expectedFee) {
+        throw new ApiError(409, "doctor-pricing-changed", "Le tarif de ce médecin a changé. Actualisez la liste avant de réessayer.");
+      }
+      if (previousFee === nextFee) return;
+      transaction.update(providerRef, {
+        "profile.indicativeFee": nextFee,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      transaction.create(auditRef, {
+        actorUid: admin.uid,
+        action: "doctor_indicative_fee_updated",
+        resource: `providerProfiles/${uid}`,
+        previousFee,
+        indicativeFee: nextFee,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      changed = true;
+    });
+    if (changed) {
+      await createNexaNotification(uid, `doctor-pricing:${auditRef.id}`, {
+        type: "doctor_consultation_fee_updated",
+        title: "Tarif de consultation NEXARIS mis à jour",
+        body: `Votre tarif de consultation est maintenant de ${new Intl.NumberFormat("fr-HT").format(nextFee)} HTG pour les nouveaux rendez-vous. Les rendez-vous déjà créés gardent leur montant enregistré.`,
+        url: "/espace-professionnel.html",
+      }).catch((error) => logger.warn("NEXA doctor pricing notification failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
+    }
+    return res.status(200).json({ ok: true, uid, previousFee, indicativeFee: nextFee, changed });
+  });
+
   const nexaAdminDoctorApplications = requestHandler({ methods: ["GET", "POST"], action: "admin-doctor-applications", limit: 20, maxBytes: 24_000 }, async (req, res, admin) => {
     if (req.method === "GET") {
       const applicationCursor = typeof req.query?.applicationsCursor === "string" ? req.query.applicationsCursor : "";
@@ -2515,5 +2612,5 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
-  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminClinicalRecords, nexaAdminOverview, nexaAdminAccounts };
+  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorPricing, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminClinicalRecords, nexaAdminOverview, nexaAdminAccounts };
 };
