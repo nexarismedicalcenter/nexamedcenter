@@ -11,10 +11,10 @@ L’image part de la variante officielle Debian 13, nécessaire à l’installat
 - Le service traite au plus deux analyses simultanément par défaut. `NEXA_SCANNER_MAX_CONCURRENT_SCANS` peut fixer une limite de 1 à 16; toute autre valeur arrête le démarrage. Quand la limite est atteinte, `/scan` répond `503` avec `Retry-After: 2` avant de lire le fichier.
 - Réponse `200`: `{"status":"CLEAN"|"INFECTED","scannerVersion":"…"}` et, pour un audio propre, `durationSeconds`. Erreur ou verdict inconnu : `503` et `UNAVAILABLE`; une file momentanément saturée répond `503` avec `Retry-After`; signature ou type invalide : `415`.
 
-## Déploiement privé à faire au cutover
+## État de production vérifié
 
-Depuis le projet Google Cloud `nexaris-1339d`, dans la région `us-east4`, créer une identité runtime distincte sans accès Firestore, Storage ou données médicales, puis publier ce service avec l’authentification Cloud Run obligatoire. Ne pas utiliser `--allow-unauthenticated`. Accorder `roles/run.invoker` uniquement à l’identité d’invocation utilisée par les Cloud Functions Firebase NEXA; ne pas accorder ce rôle à `allUsers` ou `allAuthenticatedUsers`.
+Le service Cloud Run `nexa-results-scanner` existe dans le projet `nexaris-1339d`, région `us-east4`. Son compte runtime dédié n’a aucun rôle IAM au niveau du projet. La politique Cloud Run ne donne pas `roles/run.invoker` à `allUsers` ou `allAuthenticatedUsers`; l’identité d’exécution des Cloud Functions NEXA a le droit d’invocation.
 
-Configurer `NEXA_MALWARE_SCANNER_URL` avec l’URL HTTPS du service et `NEXA_MALWARE_SCANNER_AUDIENCE` avec son audience Cloud Run exacte dans l’environnement des Cloud Functions NEXA. La fonction obtient un jeton d’identité Google avec l’identité dédiée d’invocation et ne transmet que les octets d’un objet de quarantaine après avoir vérifié son propriétaire, sa taille et son type. Les fichiers restent en quarantaine privée tant que chacun n’a pas reçu un verdict `CLEAN`; une panne du service bloque leur remise.
+`NEXA_MALWARE_SCANNER_URL` et `NEXA_MALWARE_SCANNER_AUDIENCE` sont configurés sur les fonctions de photos médecin et infirmier et correspondent au service Cloud Run observé. Le bucket Firebase de NEXARIS n’a ni liaison IAM publique ni ACL publique; les règles Firebase Storage refusent les accès directs du navigateur. Le CORS du bucket comprend les origines publiques NEXA et le dashboard GitHub Pages.
 
-Ce dépôt contient le code du scanner, pas son image publiée ni ses secrets. Aucun déploiement n’a été exécuté.
+Cela vérifie la présence et le contrôle d’accès du service, pas un verdict obtenu avec un fichier de production. Les tests d’émulateur utilisent un scanner HTTP local contrôlé; aucun fichier de patient, de professionnel ou de production n’a été envoyé au scanner pendant la vérification.
