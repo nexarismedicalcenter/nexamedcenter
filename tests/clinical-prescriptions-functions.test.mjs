@@ -77,15 +77,33 @@ test("doctor drafts, validates and corrects a prescription; the patient sees onl
 
   const saved = await call(data.doctor, "nexaClinicalPrescriptions", query, "POST", { action: "updateDraft", prescriptionId: draft.body.prescriptionId, content });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const missingValidity = await call(data.doctor, "nexaClinicalPrescriptions", query, "POST", { action: "validate", prescriptionId: draft.body.prescriptionId });
+  assert.equal(missingValidity.status, 409, JSON.stringify(missingValidity.body));
+  assert.equal(missingValidity.body.code, "prescription-validity-not-configured");
+  await db.doc("nexaClinicalSettings/prescriptionValidity").set({ days: 7 });
   const validated = await call(data.doctor, "nexaClinicalPrescriptions", query, "POST", { action: "validate", prescriptionId: draft.body.prescriptionId });
   assert.equal(validated.status, 200, JSON.stringify(validated.body));
   assert.equal(validated.body.status, "VALIDATED");
   assert.equal(validated.body.version, 1);
+  const firstVersion = await db.collection("clinicalPrescriptions").doc(draft.body.prescriptionId).get();
+  const firstValidatedAt = firstVersion.get("validatedAt").toMillis();
+  const firstExpiresAt = firstVersion.get("expiresAt").toMillis();
+  assert.equal(firstVersion.get("expiryDaysAtValidation"), 7);
+  assert.equal(firstExpiresAt - firstValidatedAt, 7 * 24 * 60 * 60_000);
+  const patientBeforeCorrection = await call(data.patient, "nexaPatientPrescriptions", {});
+  assert.equal(patientBeforeCorrection.body.prescriptions[0].expiryDaysAtValidation, 7);
+  assert.equal(Date.parse(patientBeforeCorrection.body.prescriptions[0].expiresAt), firstExpiresAt);
 
+  await db.doc("nexaClinicalSettings/prescriptionValidity").set({ days: 14 });
   const correctedContent = { ...content, medications: [{ ...content.medications[0], dosage: "250 mg" }] };
   const corrected = await call(data.doctor, "nexaClinicalPrescriptions", query, "POST", { action: "correct", prescriptionId: draft.body.prescriptionId, content: correctedContent });
   assert.equal(corrected.status, 200, JSON.stringify(corrected.body));
   assert.equal(corrected.body.version, 2);
+  const replacedVersion = await db.collection("clinicalPrescriptions").doc(draft.body.prescriptionId).get();
+  assert.equal(replacedVersion.get("expiresAt").toMillis(), firstExpiresAt);
+  const correctedVersion = await db.collection("clinicalPrescriptions").doc(corrected.body.prescriptionId).get();
+  assert.equal(correctedVersion.get("expiryDaysAtValidation"), 14);
+  assert.equal(correctedVersion.get("expiresAt").toMillis() - correctedVersion.get("validatedAt").toMillis(), 14 * 24 * 60 * 60_000);
   const patientList = await call(data.patient, "nexaPatientPrescriptions", {});
   assert.equal(patientList.status, 200, JSON.stringify(patientList.body));
   assert.equal(patientList.body.prescriptions.length, 1);
