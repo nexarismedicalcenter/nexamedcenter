@@ -2112,12 +2112,16 @@ module.exports = function createNexaAdminFunctions(dependencies) {
   const nexaAdminPayments = requestHandler({ methods: ["GET"], action: "admin-payment-list", limit: 30 }, async (req, res, admin) => {
     const fromValue = typeof req.query?.from === "string" ? req.query.from : "";
     const toValue = typeof req.query?.to === "string" ? req.query.to : "";
+    const exportMode = req.query?.export === "1";
     let period = null;
     if (fromValue || toValue) {
       period = parseNexaLocalDateRange(fromValue, toValue);
       if (!period) {
         throw new ApiError(400, "invalid-payment-period", "Choisissez une période inclusive valide de 1 à 31 jours.");
       }
+    }
+    if (exportMode && !period) {
+      throw new ApiError(400, "invalid-payment-period", "Choisissez une période de 1 à 31 jours avant d’exporter les paiements.");
     }
     const rawCursor = typeof req.query?.cursor === "string" ? req.query.cursor : "";
     let cursor;
@@ -2137,9 +2141,10 @@ module.exports = function createNexaAdminFunctions(dependencies) {
       .orderBy("createdAt", "desc")
       .orderBy(FieldPath.documentId(), "desc");
     if (cursor) query = query.startAfter(new Timestamp(cursor.seconds, cursor.nanoseconds), cursor.id);
-    const snapshot = await query.limit(31).get();
-    const hasMore = snapshot.docs.length > 30;
-    const page = snapshot.docs.slice(0, 30);
+    const pageSize = exportMode ? 500 : 30;
+    const snapshot = await query.limit(pageSize + 1).get();
+    const hasMore = snapshot.docs.length > pageSize;
+    const page = snapshot.docs.slice(0, pageSize);
     const payments = page.map((document) => {
       const source = document.data() || {};
       const amount = Number.isSafeInteger(source.amount) && source.amount >= 0 ? source.amount : 0;
@@ -2167,7 +2172,7 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
     await db.collection("adminAuditLogs").doc().create({
       actorUid: admin.uid,
-      action: "admin_payments_listed",
+      action: exportMode ? "admin_payments_exported" : "admin_payments_listed",
       ...(period ? { periodFrom: period.fromDate, periodTo: period.toDate, timeZone: period.timeZone } : {}),
       resultCount: page.length,
       createdAt: FieldValue.serverTimestamp(),

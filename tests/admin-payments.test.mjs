@@ -42,11 +42,12 @@ async function clearFirestoreEmulator() {
   assert.equal(response.ok, true, "Firestore Emulator must be available and clearable.");
 }
 
-function makeRequest({ uid = adminUid, cursor = "", from = "", to = "" } = {}) {
+function makeRequest({ uid = adminUid, cursor = "", from = "", to = "", exportMode = false } = {}) {
   const query = {};
   if (cursor) query.cursor = cursor;
   if (from) query.from = from;
   if (to) query.to = to;
+  if (exportMode) query.export = "1";
   return {
     method: "GET",
     authUid: uid,
@@ -184,6 +185,50 @@ test("payment period filters use inclusive Haiti calendar days and keep paginati
   const audit = await db.collection("adminAuditLogs").where("action", "==", "admin_payments_listed").get();
   assert.equal(audit.size, 1);
   assert.equal(audit.docs[0].get("timeZone"), "America/Port-au-Prince");
+});
+
+test("payment CSV export requires a bounded period and pages 500 records without private fields", async () => {
+  const unbounded = await call(endpoints.nexaAdminPayments, { exportMode: true });
+  assert.equal(unbounded.statusCode, 400);
+  assert.equal(unbounded.body.code, "invalid-payment-period");
+  assert.equal((await db.collection("adminAuditLogs").get()).size, 0);
+
+  const createdAt = Timestamp.fromMillis(Date.parse("2026-01-01T15:00:00.000Z"));
+  for (let index = 0; index < 501; index += 1) {
+    await db.collection("paymentIntents").doc(`export-payment-${String(index).padStart(3, "0")}`).set({
+      uid: `private-export-user-${index}`,
+      paymentMethod: "MONCASH",
+      resourceType: "appointment",
+      resourcePath: `appointments/export-appointment-${index}`,
+      amount: 1_000,
+      serviceAmount: 900,
+      transactionFee: 100,
+      currency: "HTG",
+      status: "paid",
+      createdAt,
+      patientEmail: `private-export-${index}@example.test`,
+    });
+  }
+
+  const firstPage = await call(endpoints.nexaAdminPayments, {
+    from: "2026-01-01", to: "2026-01-01", exportMode: true,
+  });
+  assert.equal(firstPage.statusCode, 200, JSON.stringify(firstPage.body));
+  assert.equal(firstPage.body.payments.length, 500);
+  assert.equal(typeof firstPage.body.nextCursor, "string");
+  assert.equal(Object.hasOwn(firstPage.body.payments[0], "uid"), false);
+  assert.equal(JSON.stringify(firstPage.body).includes("private-export-"), false);
+
+  const secondPage = await call(endpoints.nexaAdminPayments, {
+    from: "2026-01-01", to: "2026-01-01", cursor: firstPage.body.nextCursor, exportMode: true,
+  });
+  assert.equal(secondPage.statusCode, 200, JSON.stringify(secondPage.body));
+  assert.equal(secondPage.body.payments.length, 1);
+  assert.equal(secondPage.body.nextCursor, null);
+  const audits = await db.collection("adminAuditLogs").where("action", "==", "admin_payments_exported").get();
+  assert.equal(audits.size, 2);
+  assert.deepEqual(audits.docs.map((document) => document.get("resultCount")).sort((left, right) => left - right), [1, 500]);
+  assert.ok(audits.docs.every((document) => document.get("actorUid") === adminUid));
 });
 
 test("invalid or overlong payment periods fail before reading payments", async () => {
