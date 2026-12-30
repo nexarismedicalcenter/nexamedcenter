@@ -170,6 +170,10 @@ module.exports = function createNexaPrescriptionPdfFunctions(dependencies) {
       const dateText = Number.isFinite(dateMillis)
         ? new Intl.DateTimeFormat("fr-HT", { timeZone: "America/Port-au-Prince", dateStyle: "long" }).format(new Date(dateMillis))
         : "Date indisponible";
+      const expiryMillis = timestamp(prescription.expiresAt);
+      const expiryText = Number.isFinite(expiryMillis)
+        ? new Intl.DateTimeFormat("fr-HT", { timeZone: "America/Port-au-Prince", dateStyle: "long" }).format(new Date(expiryMillis))
+        : "";
       const medications = Array.isArray(prescription.medications) ? prescription.medications.slice(0, 50).map(safeMedication) : [];
       const labs = Array.isArray(prescription.labExams) ? prescription.labExams.slice(0, 50).map(safeExam).filter(Boolean) : [];
       const imaging = Array.isArray(prescription.imagingExams) ? prescription.imagingExams.slice(0, 50).map(safeExam).filter(Boolean) : [];
@@ -182,6 +186,7 @@ module.exports = function createNexaPrescriptionPdfFunctions(dependencies) {
         `Medecin : ${cleanText(prescription.providerName, 180) || "Medecin NEXA"}`,
         `Specialite : ${cleanText(prescription.specialtyName, 160) || "Non renseignee"}`,
         `Validee le : ${dateText}`,
+        ...(expiryText ? [`Valide jusqu'au : ${expiryText}`] : []),
         `Version : ${Number.isSafeInteger(prescription.version) && prescription.version > 0 ? prescription.version : 1}`,
         "",
       ];

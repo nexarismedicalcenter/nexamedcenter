@@ -1,5 +1,9 @@
 # Cartographie de parité Smart Cut Health → NEXA
 
+## Validité globale des e-prescriptions — en cours de publication
+
+Le dashboard NEXARIS permet à un administrateur principal de régler une durée globale de 1 à 3 650 jours. Tant qu’aucune durée n’est enregistrée, une ordonnance ne peut pas être validée ni corrigée. La durée et l’échéance sont copiées sur chaque version au moment de sa validation; changer le réglage ne réécrit pas les ordonnances déjà enregistrées. Les portails médecin et patient ainsi que le PDF affichent l’échéance. Publication Firebase Functions et GitHub Pages en attente.
+
 ## Tarifs de consultation des médecins vérifiés — 30 décembre 2026
 
 Le dashboard NEXA peut parcourir les médecins vérifiés et modifier leur tarif individuel de consultation avec confirmation explicite et vérification de l’ancienne valeur. Le backend audite chaque changement, informe le médecin et n’altère pas les rendez-vous déjà créés. Cette gestion suit le modèle NEXA `providerProfiles.profile.indicativeFee`; elle ne copie pas les anciennes grilles par spécialité de Smart Cut Health. Le backend `3ec8d12` a déployé `nexaAdminDoctorPricing` dans `nexaris-1339d` (us-east4); un appel sans authentification retourne `401`. Le dashboard `60d3406` a été publié par le workflow Pages `52678068839` (succès), et les deux fichiers publics contiennent le nouveau panneau. Les tests d’émulateur ciblés passent (4/4). Aucun tarif ni profil de production n’a été modifié; l’exercice des actions avec une session admin reste à faire.

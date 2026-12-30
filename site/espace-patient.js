@@ -1938,6 +1938,7 @@ function renderPatientPrescription(prescription) {
       prescription.providerName || "Médecin NEXA",
       prescription.specialtyName || "",
       prescription.validatedAt ? "Transmise le " + appointmentDate(prescription.validatedAt) : "",
+      prescription.expiresAt ? "Valide jusqu’au " + appointmentDate(prescription.expiresAt) : "",
     ].filter(Boolean).join(" · ")),
   );
   for (const medication of Array.isArray(prescription.medications) ? prescription.medications : []) {

@@ -1,9 +1,11 @@
 "use strict";
 
 const { onRequest } = require("firebase-functions/v2/https");
+const { Timestamp } = require("firebase-admin/firestore");
 
 const REGION = "us-east4";
 const EDITABLE_STATUSES = new Set(["IN_PROGRESS", "COMPLETED"]);
+const PRESCRIPTION_VALIDITY_SETTINGS_PATH = "nexaClinicalSettings/prescriptionValidity";
 
 function getBody(req) {
   if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body) && !Array.isArray(req.body)) return req.body;
@@ -101,6 +103,8 @@ function publicPrescription(id, data) {
     previousVersionId: cleanText(data.previousVersionId, 200) || null,
     replacedBy: cleanText(data.replacedBy, 200) || null,
     validatedAt: iso(data.validatedAt),
+    expiresAt: iso(data.expiresAt),
+    expiryDaysAtValidation: Number.isSafeInteger(data.expiryDaysAtValidation) ? data.expiryDaysAtValidation : null,
     createdAt: iso(data.createdAt),
     signature,
   };
@@ -216,10 +220,11 @@ module.exports = function createNexaPrescriptionFunctions(dependencies) {
         const oldRef = collection.doc(prescriptionId);
         const nextRef = action === "correct" ? collection.doc() : oldRef;
         await db.runTransaction(async (transaction) => {
-          const [freshAppointment, providerSnapshot, prescriptionSnapshot] = await Promise.all([
+          const [freshAppointment, providerSnapshot, prescriptionSnapshot, validitySnapshot] = await Promise.all([
             transaction.get(appointmentRef),
             transaction.get(db.collection("providerProfiles").doc(doctor.uid)),
             transaction.get(oldRef),
+            action === "updateDraft" ? Promise.resolve(null) : transaction.get(db.doc(PRESCRIPTION_VALIDITY_SETTINGS_PATH)),
           ]);
           if (!providerSnapshot.exists || providerSnapshot.get("status") !== "verified" || providerSnapshot.get("type") !== "doctor" || providerSnapshot.get("clinicalCredentialsVerified") !== true) throw new ApiError(403, "verified-doctor-required", "Le profil médecin n’est plus autorisé.");
           if (!freshAppointment.exists || freshAppointment.get("providerUid") !== doctor.uid || freshAppointment.get("providerType") !== "doctor" || !activeClinicalAccess(freshAppointment.data() || {})) throw new ApiError(403, "clinical-access-expired", "L’autorisation clinique n’est pas active pour cette consultation.");
@@ -236,25 +241,37 @@ module.exports = function createNexaPrescriptionFunctions(dependencies) {
           }
           if (action === "validate") {
             if (previous.status !== "DRAFT" || !hasContent(previous)) throw new ApiError(409, "prescription-empty", "Ajoutez au moins un médicament ou un examen avant validation.");
+            const expiryDays = validitySnapshot?.get("days");
+            if (!Number.isSafeInteger(expiryDays) || expiryDays < 1 || expiryDays > 3650) {
+              throw new ApiError(409, "prescription-validity-not-configured", "La durée de validité des ordonnances doit être configurée par l’administration NEXA avant validation.");
+            }
+            const validatedAt = Timestamp.now();
+            const expiresAt = Timestamp.fromMillis(validatedAt.toMillis() + expiryDays * 24 * 60 * 60_000);
             outputId = prescriptionId; outputStatus = "VALIDATED"; outputVersion = Number(previous.version) || 1;
             transaction.set(oldRef, {
-              status: "VALIDATED", validatedAt: timestampValue, updatedAt: timestampValue, updatedBy: doctor.uid,
-              signature: { uid: doctor.uid, name: doctor.name, specialty: doctor.specialty, signedAt: new Date().toISOString() },
+              status: "VALIDATED", validatedAt, expiresAt, expiryDaysAtValidation: expiryDays, updatedAt: timestampValue, updatedBy: doctor.uid,
+              signature: { uid: doctor.uid, name: doctor.name, specialty: doctor.specialty, signedAt: validatedAt.toDate().toISOString() },
             }, { merge: true });
-            transaction.create(auditRef, { actorUid: doctor.uid, action: "clinical_prescription_validated", appointmentId, prescriptionId, version: outputVersion, createdAt: timestampValue });
+            transaction.create(auditRef, { actorUid: doctor.uid, action: "clinical_prescription_validated", appointmentId, prescriptionId, version: outputVersion, expiryDays, expiresAt, createdAt: timestampValue });
             return;
           }
           if (previous.status !== "VALIDATED" || !hasContent(content)) throw new ApiError(409, "prescription-not-correctable", "Seule une ordonnance validée peut être remplacée par une nouvelle version.");
+          const expiryDays = validitySnapshot?.get("days");
+          if (!Number.isSafeInteger(expiryDays) || expiryDays < 1 || expiryDays > 3650) {
+            throw new ApiError(409, "prescription-validity-not-configured", "La durée de validité des ordonnances doit être configurée par l’administration NEXA avant validation.");
+          }
+          const validatedAt = Timestamp.now();
+          const expiresAt = Timestamp.fromMillis(validatedAt.toMillis() + expiryDays * 24 * 60 * 60_000);
           outputId = nextRef.id; outputStatus = "VALIDATED"; outputVersion = Math.max(1, Number(previous.version) || 1) + 1;
           transaction.set(oldRef, { status: "REPLACED", replacedBy: nextRef.id, updatedAt: timestampValue }, { merge: true });
           transaction.create(nextRef, {
             ...previous, ...content, status: "VALIDATED", version: outputVersion,
             versionGroupId: previous.versionGroupId || prescriptionId, previousVersionId: prescriptionId, replacedBy: null,
-            validatedAt: timestampValue, createdAt: timestampValue, updatedAt: timestampValue,
-            signature: { uid: doctor.uid, name: doctor.name, specialty: doctor.specialty, signedAt: new Date().toISOString() },
+            validatedAt, expiresAt, expiryDaysAtValidation: expiryDays, createdAt: timestampValue, updatedAt: timestampValue,
+            signature: { uid: doctor.uid, name: doctor.name, specialty: doctor.specialty, signedAt: validatedAt.toDate().toISOString() },
             createdBy: doctor.uid, updatedBy: doctor.uid,
           });
-          transaction.create(auditRef, { actorUid: doctor.uid, action: "clinical_prescription_corrected", appointmentId, prescriptionId: nextRef.id, previousPrescriptionId: prescriptionId, version: outputVersion, createdAt: timestampValue });
+          transaction.create(auditRef, { actorUid: doctor.uid, action: "clinical_prescription_corrected", appointmentId, prescriptionId: nextRef.id, previousPrescriptionId: prescriptionId, version: outputVersion, expiryDays, expiresAt, createdAt: timestampValue });
         });
       }
 

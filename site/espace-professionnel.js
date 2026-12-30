@@ -1265,6 +1265,7 @@ async function loadClinicalPrescriptions(appointment, container) {
         makeProviderText("strong", `Ordonnance · version ${prescription.version} · ${state}`),
         makeProviderText("small", prescription.validatedAt ? `Transmise le ${slotDate(prescription.validatedAt)}` : "Non transmise au patient"),
       );
+      if (prescription.expiresAt) card.append(makeProviderText("small", `Valide jusqu’au ${slotDate(prescription.expiresAt)}`));
       for (const medication of prescription.medications || []) {
         const details = [medication.dosage, medication.form, medication.route, medication.duration].filter(Boolean).join(" · ");
         card.append(makeProviderText("p", `${medication.name}${details ? ` — ${details}` : ""}${medication.instructions ? ` · ${medication.instructions}` : ""}`));

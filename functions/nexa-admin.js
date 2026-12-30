@@ -13,6 +13,7 @@ const TRANSACTION_FEE_SETTINGS_PATH = "nexaPaymentSettings/transactionFees";
 const TRANSACTION_FEE_SERVICE_TYPES = ["teleconsultation", "home_visit", "nursing_care", "pharmacy", "laboratory", "imaging"];
 const PROFESSIONAL_COMMISSION_SETTINGS_PATH = "nexaPaymentSettings/professionalCommissions";
 const PROFESSIONAL_COMMISSION_SERVICE_TYPES = ["teleconsultation", "doctor_appointment", "home_visit", "nursing_care", "pharmacy", "laboratory", "imaging"];
+const PRESCRIPTION_VALIDITY_SETTINGS_PATH = "nexaClinicalSettings/prescriptionValidity";
 const NURSING_PERIODS = ["DAY", "NIGHT", "WEEKEND"];
 const ADMIN_REVIEW_PAGE_SIZE = 50;
 const NURSING_BOOKING_MODES = new Set(["ONE_VISIT", "MULTIPLE_VISITS", "COORDINATE_AFTER_BOOKING"]);
@@ -1201,6 +1202,38 @@ module.exports = function createNexaAdminFunctions(dependencies) {
       professionalCommissionRateView(configuredRates[serviceType] || null),
     ]));
     return res.status(200).json({ ok: true, services });
+  });
+
+  const nexaAdminPrescriptionValidity = requestHandler({ methods: ["GET", "POST"], action: "admin-prescription-validity", limit: 20 }, async (req, res, admin) => {
+    const settingsRef = db.doc(PRESCRIPTION_VALIDITY_SETTINGS_PATH);
+    if (req.method === "GET") {
+      const snapshot = await settingsRef.get();
+      const days = snapshot.get("days");
+      const configured = Number.isSafeInteger(days) && days >= 1 && days <= 3650;
+      return res.status(200).json({ ok: true, configured, days: configured ? days : null });
+    }
+
+    const body = getRequestBody(req);
+    const days = body?.days;
+    if (!body || Object.keys(body).some((key) => key !== "days") || !Number.isSafeInteger(days) || days < 1 || days > 3650) {
+      throw new ApiError(400, "invalid-prescription-validity", "La durée doit être un nombre entier compris entre 1 et 3 650 jours.");
+    }
+
+    const now = FieldValue.serverTimestamp();
+    const auditRef = db.collection("adminAuditLogs").doc();
+    await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(settingsRef);
+      const settings = { days, updatedBy: admin.uid, updatedAt: now };
+      if (snapshot.exists) transaction.set(settingsRef, settings, { merge: true });
+      else transaction.create(settingsRef, settings);
+      transaction.create(auditRef, {
+        actorUid: admin.uid,
+        action: "prescription_validity_configured",
+        days,
+        createdAt: now,
+      });
+    });
+    return res.status(200).json({ ok: true, configured: true, days });
   });
 
   const nexaAdminNursingServiceSettings = requestHandler({ methods: ["GET", "POST"], action: "admin-nursing-service-settings", limit: 20, maxBytes: 64_000 }, async (req, res, admin) => {
@@ -2612,5 +2645,5 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
-  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorPricing, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminClinicalRecords, nexaAdminOverview, nexaAdminAccounts };
+  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminPrescriptionValidity, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorPricing, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminClinicalRecords, nexaAdminOverview, nexaAdminAccounts };
 };
