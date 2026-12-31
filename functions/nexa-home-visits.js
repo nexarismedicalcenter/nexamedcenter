@@ -630,6 +630,10 @@ module.exports = function createNexaHomeVisitFunctions(dependencies) {
     if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
     if (req.method === "OPTIONS") return res.status(204).end();
     if (!new Set(["GET", "POST"]).has(req.method)) { res.set("Allow", "GET, POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    if (process.env.NEXA_SIGNED_VISIT_REPORT_ADMIN_REVIEW_ENABLED !== "true") {
+      res.set("Cache-Control", "no-store, max-age=0");
+      return fail(res, 503, "signed-visit-review-policy-not-approved", "La revue administrative des comptes rendus signés est désactivée jusqu’à l’approbation de la politique NEXARIS.");
+    }
     if ((Number(req.get("Content-Length")) || 0) > 2_048 || (Buffer.isBuffer(req.rawBody) && req.rawBody.length > 2_048)) {
       return fail(res, 413, "request-too-large", "La demande de décision dépasse la taille autorisée.");
     }
