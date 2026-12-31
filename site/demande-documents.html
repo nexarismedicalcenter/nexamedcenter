@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#0f493f">
+  <title>Demander un document | NEXARIS MEDICAL CENTER</title>
+  <meta name="description" content="Demandez une copie de document médical NEXARIS avec vérification administrative.">
+  <link rel="icon" href="assets/nexa/nexaris-logo-mark.webp" type="image/webp">
+  <link rel="stylesheet" href="./styles/nexa-health.css">
+  <link rel="stylesheet" href="./styles/nexa-site.css">
+  <link rel="stylesheet" href="./styles/nexa-auth.css">
+  <link rel="stylesheet" href="./styles/nexa-document-print.css">
+</head>
+<body class="nexa-auth-page">
+  <header class="nexa-site-header">
+    <div class="nexa-site-header__inner">
+      <a class="nexa-site-header__brand" href="./index.html" aria-label="NEXARIS Medical Center, accueil">
+        <img class="nexa-site-header__logo" src="assets/nexa/nexaris-logo-mark.webp" alt="" width="42" height="42">
+        <span class="nexa-site-header__identity"><span class="nexa-site-header__name">NEXARIS</span><span class="nexa-site-header__label">Medical Center</span></span>
+      </a>
+      <a class="nexa-site-header__cta" href="./espace-patient.html"><span>Mon espace</span></a>
+    </div>
+  </header>
+  <main id="main-content" class="nexa-auth-layout nexa-auth-layout--single">
+    <section class="nexa-auth-intro">
+      <p class="nexa-auth-eyebrow">Documents et dossiers</p>
+      <h1>Demander une copie sécurisée.</h1>
+      <p>L’administration NEXARIS vérifie chaque demande avant d’afficher le tarif. Le paiement par Wallet NEXA ou MonCash intervient après approbation et avant la préparation.</p>
+    </section>
+
+    <section class="nexa-auth-card document-print-card" aria-labelledby="document-print-title">
+      <h2 id="document-print-title">Nouvelle demande</h2>
+      <p id="document-print-auth-status" class="nexa-auth-message nexa-auth-message--notice" role="status" aria-live="polite">Vérification de votre session…</p>
+      <p id="document-print-auth-required" class="nexa-auth-message nexa-auth-message--error" hidden>Connectez-vous pour déposer ou suivre une demande. <a id="document-print-login" href="./connexion.html">Se connecter</a></p>
+      <form id="document-print-form" hidden>
+        <label for="document-print-requester-role">Vous demandez le document en tant que</label>
+        <select id="document-print-requester-role" name="requesterRole" required>
+          <option value="PATIENT">Patient concerné</option>
+          <option value="LEGAL_REPRESENTATIVE">Représentant légal</option>
+          <option value="AUTHORIZED_PERSON">Personne mandatée</option>
+          <option value="DOCTOR">Médecin NEXA vérifié</option>
+        </select>
+
+        <label for="document-print-patient-number">Numéro patient NMC</label>
+        <input id="document-print-patient-number" name="patientNumber" type="text" inputmode="text" autocomplete="off" maxlength="11" pattern="NMC-[0-9]{7}" placeholder="NMC-0000000" required>
+
+        <label for="document-print-type">Document demandé</label>
+        <select id="document-print-type" name="documentTypeId" required disabled><option value="">Chargement des types disponibles…</option></select>
+        <p id="document-print-type-price" class="document-print-hint"></p>
+
+        <fieldset id="document-print-date-range" class="document-print-date-range" hidden>
+          <legend>Période du dossier à imprimer</legend>
+          <label for="document-print-start-date">Du</label>
+          <input id="document-print-start-date" name="startDate" type="date">
+          <label for="document-print-end-date">Au</label>
+          <input id="document-print-end-date" name="endDate" type="date">
+        </fieldset>
+
+        <label for="document-print-delivery">Mode de remise souhaité</label>
+        <select id="document-print-delivery" name="deliveryPreference" required>
+          <option value="PHYSICAL">Retrait physique</option>
+          <option value="SECURE_PDF">PDF sécurisé dans mon espace NEXA</option>
+        </select>
+
+        <label for="document-print-identity">Votre pièce d’identité (PDF, JPEG ou PNG)</label>
+        <input id="document-print-identity" name="identity" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" required>
+        <p class="document-print-hint">Passeport, permis/licence ou carte d’identité nationale. La pièce est conservée dans l’archive NEXARIS.</p>
+
+        <div id="document-print-authority-wrap" hidden>
+          <label id="document-print-authority-label" for="document-print-authority">Acte notarié, mandat ou justificatif du droit de demander (PDF, JPEG ou PNG)</label>
+          <input id="document-print-authority" name="authority" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+        </div>
+
+        <p class="document-print-policy">L’administration seule approuve ou refuse la demande. Les demandes, justificatifs, actions et preuves de remise sont archivés durablement. Le délai cible de traitement est de 24 à 48 heures après paiement.</p>
+        <p id="document-print-form-message" class="nexa-auth-message" role="status" aria-live="polite" hidden></p>
+        <button id="document-print-submit" class="nexa-auth-button" type="submit" disabled>Envoyer la demande</button>
+      </form>
+    </section>
+
+    <section id="documents" class="nexa-auth-card document-print-card" aria-labelledby="document-print-requests-title" hidden>
+      <div class="document-print-heading"><h2 id="document-print-requests-title">Mes demandes</h2><button id="document-print-reload" class="nexa-auth-button nexa-auth-button--google" type="button">Actualiser</button></div>
+      <p id="document-print-list-message" class="nexa-auth-message" role="status" aria-live="polite" hidden></p>
+      <p id="document-print-list-empty" class="nexa-patient-appointments__empty" hidden>Aucune demande enregistrée.</p>
+      <ol id="document-print-requests" class="document-print-requests" aria-live="polite"></ol>
+    </section>
+    <p class="document-print-back"><a href="./espace-patient.html">Retour à mon espace NEXA</a></p>
+  </main>
+  <footer class="nexa-auth-footer">© <span id="current-year"></span> NEXARIS MEDICAL CENTER</footer>
+  <script type="module" src="./demande-documents.js"></script>
+</body>
+</html>

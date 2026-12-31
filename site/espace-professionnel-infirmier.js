@@ -366,7 +366,7 @@ function nursingVisitStatus(status) {
     SCHEDULED: "Horaire convenu · attente du compte rendu patient",
     AWAITING_PROVIDER_CODE: "Patient confirmé · code de clôture requis",
     ADMIN_REVIEW_REQUIRED: "Vérification NEXA requise",
-    CASH_REFUND_PENDING: "Demande d’espèces transmise à NEXA",
+    CASH_REFUND_PENDING: "Ancienne demande reprise selon la règle de remboursement Wallet",
     REFUND_PENDING_ADMIN: "Remboursement de la période autorisé · traitement admin en attente",
     COMPLETED: "Prestation clôturée par code patient",
   })[status] || "État à vérifier auprès de NEXA";

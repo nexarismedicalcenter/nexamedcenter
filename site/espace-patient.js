@@ -208,7 +208,7 @@ const nursingVisitStatusLabels = {
   SCHEDULED: "Horaire convenu · compte rendu disponible après la visite",
   AWAITING_PROVIDER_CODE: "Compte rendu confirmé · clôture infirmière en attente",
   ADMIN_REVIEW_REQUIRED: "Écart signalé · vérification NEXA requise",
-  CASH_REFUND_PENDING: "Demande d’espèces transmise à l’administration",
+  CASH_REFUND_PENDING: "Ancienne demande de remboursement à reprendre au Wallet",
   REFUND_PENDING_ADMIN: "Remboursement de la période autorisé · crédit Wallet en attente",
   COMPLETED: "Prestation clôturée",
   REFUNDED: "Période remboursée",
@@ -367,45 +367,19 @@ async function payDiagnosticOrderWithWallet(orderId, button, message, kind = "di
   }
 }
 
-async function requestDiagnosticCashRefund(orderId, button, message) {
+async function requestDiagnosticWalletRefund(orderId, button, message) {
   if (!currentUser) return;
   button.disabled = true;
   button.textContent = "Enregistrement de la demande…";
   message.textContent = "";
   try {
-    await requestNexaFunction(currentUser, "nexaPatientRequestDiagnosticCashRefund", "POST", { orderId });
-    message.textContent = "Votre demande de remboursement en espèces est transmise à l’administration pour traitement manuel. Les frais de transaction ne sont pas remboursés.";
+    await requestNexaFunction(currentUser, "nexaPatientRequestDiagnosticWalletRefund", "POST", { orderId });
+    message.textContent = "Votre demande de remboursement est transmise à l’administration. Le prix du service sera crédité au Wallet NEXA après validation; les frais de transaction ne sont pas remboursés.";
     await loadOrders();
   } catch (error) {
-    message.textContent = error instanceof NexaApiError ? error.message : "La demande en espèces n’a pas pu être enregistrée.";
+    message.textContent = error instanceof NexaApiError ? error.message : "La demande de remboursement Wallet n’a pas pu être enregistrée.";
     button.disabled = false;
-    button.textContent = "Demander un remboursement en espèces";
-  }
-}
-
-async function updateTeleconsultationRefundPreference(appointmentId, refundMethod, button, message) {
-  if (!currentUser) return;
-  const originalText = button.textContent;
-  button.disabled = true;
-  button.textContent = "Enregistrement…";
-  message.textContent = "";
-  try {
-    const result = await requestNexaFunction(currentUser, "nexaPatientTeleconsultationCashRefundPreference", "POST", {
-      appointmentId,
-      refundMethod,
-    });
-    if (result.refundStatus === "PENDING_MANUAL_CASH") {
-      message.textContent = "Votre demande de remboursement en espèces est transmise à l’administration NEXA. Les frais de transaction ne sont pas remboursés.";
-    } else if (refundMethod === "CASH_MANUAL") {
-      message.textContent = "Votre préférence est enregistrée. Si le médecin n’accepte jamais cette téléconsultation payée, le dossier restera en attente d’examen administratif; votre demande en espèces sera traitée manuellement. Si NEXA confirme l’absence du médecin après deux appels initiés par vous et restés sans réponse du médecin, l’administration traitera aussi votre demande manuellement. Les frais de transaction ne sont pas remboursés.";
-    } else {
-      message.textContent = "Votre préférence en espèces est annulée. Si le médecin n’accepte jamais cette téléconsultation payée, le dossier restera en attente d’examen administratif, sans remboursement automatique; l’administration décidera de la suite pour le prix du service. Après deux appels initiés par vous et restés sans réponse du médecin pendant une consultation acceptée, le prix du service sera crédité au Wallet. Les frais de transaction ne sont pas remboursés.";
-    }
-    await loadAppointments();
-  } catch (error) {
-    message.textContent = error instanceof NexaApiError ? error.message : "La préférence de remboursement n’a pas pu être enregistrée.";
-    button.disabled = false;
-    button.textContent = originalText;
+    button.textContent = "Demander le remboursement au Wallet";
   }
 }
 
@@ -1096,7 +1070,7 @@ function renderAppointment(appointment) {
   }
   if (appointment.bookingType === "home_visit" && appointment.homeVisitMissionStatus === "PROVIDER_ABSENT_REFUND_REQUIRED") {
     const refundMessage = appointment.refundStatus === "PENDING_MANUAL_CASH"
-      ? "Votre demande de remboursement en espèces attend le traitement manuel de l’administration. Aucun crédit Wallet n’a été fait; les frais de transaction ne sont pas remboursés."
+      ? "Votre ancienne demande est en cours de reprise. Selon la règle actuelle, tout remboursement approuvé sera crédité au Wallet NEXA; les frais de transaction ne sont pas remboursés."
       : appointment.refundStatus === "COMPLETED" && appointment.refundMethod === "NEXA_WALLET"
         ? "Le prix du service a été crédité à votre Wallet NEXA. Les frais de transaction ne sont pas remboursés."
         : "Le remboursement du prix du service est en attente. Les frais de transaction ne sont pas remboursés.";
@@ -1140,9 +1114,9 @@ function renderAppointment(appointment) {
   }
   if (appointment.noShowOutcome === "PROVIDER_UNRESPONSIVE") {
     const refundMessage = appointment.refundStatus === "PENDING_MANUAL_CASH"
-      ? "Votre demande de remboursement en espèces est en attente de traitement par l’administration. Aucun crédit Wallet n’a été fait. Les frais de transaction ne sont pas remboursés."
+      ? "Votre ancienne demande est en cours de reprise. Tout remboursement approuvé sera crédité au Wallet NEXA; les frais de transaction ne sont pas remboursés."
       : appointment.refundStatus === "COMPLETED" && appointment.refundMethod === "CASH_MANUAL"
-        ? "L’administration a enregistré le remboursement manuel en espèces. Les frais de transaction ne sont pas remboursés."
+        ? "Un remboursement antérieur a été enregistré. Les remboursements NEXARIS suivent maintenant la règle Wallet uniquement."
         : appointment.refundStatus === "COMPLETED" && appointment.refundMethod === "NEXA_WALLET"
           ? "Le prix du service a été crédité au portefeuille NEXA. Les frais de transaction ne sont pas remboursés."
           : unacceptedTeleconsultation && appointment.refundStatus === "PENDING_REVIEW"
@@ -1153,45 +1127,8 @@ function renderAppointment(appointment) {
     details.append(makeText("p", "nexa-patient-appointments__detail", "Le montant du service reste à NEXA après deux appels initiés par le médecin et restés sans réponse de votre part."));
   }
   const isTeleconsultation = ["teleconsultation", "doctor_proposed_appointment"].includes(appointment.bookingType);
-  if (isTeleconsultation && appointment.paymentStatus === "PAID" &&
-    appointment.noShowOutcome === "PROVIDER_UNRESPONSIVE" && ["PENDING_AUTO_REFUND", "PENDING_REVIEW"].includes(appointment.refundStatus) &&
-    appointment.requestedRefundMethod !== "CASH_MANUAL") {
-    const preferenceMessage = makeText("p", "nexa-patient-appointments__detail", unacceptedTeleconsultation
-      ? "Le dossier est en examen. Vous pouvez demander à l’administration de traiter le prix du service en espèces; cette demande sera traitée manuellement. Les frais de transaction ne sont pas remboursés."
-      : "Le remboursement Wallet n’est pas encore confirmé. Vous pouvez demander à l’administration de traiter le prix du service en espèces. Les frais de transaction ne sont pas remboursés.");
-    preferenceMessage.setAttribute("role", "status");
-    preferenceMessage.setAttribute("aria-live", "polite");
-    const cashButton = document.createElement("button");
-    cashButton.type = "button";
-    cashButton.className = "nexa-patient-appointments__pay";
-    cashButton.textContent = "Demander un remboursement manuel en espèces";
-    cashButton.addEventListener("click", () => {
-      void updateTeleconsultationRefundPreference(appointment.appointmentId, "CASH_MANUAL", cashButton, preferenceMessage);
-    });
-    details.append(cashButton, preferenceMessage);
-  } else if (isTeleconsultation && appointment.paymentStatus === "PAID" &&
-    ["CONFIRMED", "DOCTOR_ACCEPTED", "IN_PROGRESS"].includes(appointment.status) && !appointment.consultationStarted &&
-    !appointment.noShowOutcome) {
-    const waitingForAcceptance = appointment.status === "CONFIRMED";
-    const cashRefundCondition = waitingForAcceptance
-      ? "si le rendez-vous payé est transmis à NEXA pour examen parce que le médecin ne l’a pas accepté"
-      : "si NEXA confirme l’absence du médecin après deux appels initiés par vous et restés sans réponse du médecin";
-    const preferenceMessage = makeText("p", "nexa-patient-appointments__detail", appointment.requestedRefundMethod === "CASH_MANUAL"
-      ? `Votre préférence en espèces est enregistrée pour le cas où ${cashRefundCondition}.`
-      : `Vous pouvez choisir avant le démarrage de la séance que l’administration traite en espèces le remboursement du prix du service ${cashRefundCondition}.`);
-    preferenceMessage.setAttribute("role", "status");
-    preferenceMessage.setAttribute("aria-live", "polite");
-    const preferenceButton = document.createElement("button");
-    preferenceButton.type = "button";
-    preferenceButton.className = "nexa-patient-appointments__pay";
-    const nextMethod = appointment.requestedRefundMethod === "CASH_MANUAL" ? "NEXA_WALLET" : "CASH_MANUAL";
-    preferenceButton.textContent = nextMethod === "CASH_MANUAL"
-      ? "Préférer un remboursement manuel en espèces"
-      : "Annuler ma préférence en espèces";
-    preferenceButton.addEventListener("click", () => {
-      void updateTeleconsultationRefundPreference(appointment.appointmentId, nextMethod, preferenceButton, preferenceMessage);
-    });
-    details.append(preferenceButton, preferenceMessage);
+  if (isTeleconsultation && appointment.paymentStatus === "PAID" && appointment.status === "PROVIDER_NO_SHOW_REFUND_REQUIRED") {
+    details.append(makeText("p", "nexa-patient-appointments__detail", "NEXA examine la situation. Tout remboursement approuvé sera crédité au Wallet NEXA; les frais de transaction ne sont pas remboursés."));
   }
   if (["teleconsultation", "doctor_proposed_appointment"].includes(appointment.bookingType) &&
     appointment.paymentStatus === "PAID" && ["DOCTOR_ACCEPTED", "IN_PROGRESS"].includes(appointment.status)) {
@@ -1277,9 +1214,7 @@ function appendHomeVisitFeedback(container, appointment) {
   const absentFields = document.createElement("div");
   absentFields.className = "nexa-home-visit-feedback__fields";
   absentFields.hidden = true;
-  absentFields.append(makeText("p", "nexa-home-visit-feedback__help", "Le prix du service peut être crédité à votre Wallet NEXA. Si vous demandez un remboursement en espèces, l’administration le traitera manuellement. Les frais de transaction ne sont pas remboursés."));
-  const refundMethod = makeSelect([["NEXA_WALLET", "Créditer mon Wallet NEXA"], ["CASH_MANUAL", "Demander un remboursement en espèces (traitement manuel)"]], "refundMethod");
-  absentFields.append(makeFieldLabel("Mode de remboursement demandé", refundMethod));
+  absentFields.append(makeText("p", "nexa-home-visit-feedback__help", "Si la visite n’a pas eu lieu, le remboursement approuvé est crédité au Wallet NEXA. Les frais de transaction ne sont pas remboursés."));
   form.append(absentFields);
 
   const comment = document.createElement("textarea");
@@ -1364,13 +1299,11 @@ function appendHomeVisitFeedback(container, appointment) {
       signerRole: String(data.get("signerRole") || ""),
       patientConfirmed: data.get("patientConfirmed") === "on",
       signatureConsent: data.get("signatureConsent") === "on",
-      refundMethod: attended ? "NEXA_WALLET" : String(data.get("refundMethod") || "NEXA_WALLET"),
+      refundMethod: "NEXA_WALLET",
     };
     try {
       const result = await requestNexaFunction(currentUser, "nexaPatientHomeVisitFeedback", "POST", payload);
-      message.textContent = result.refundStatus === "PENDING_MANUAL_CASH"
-        ? "Votre demande de remboursement en espèces est transmise à l’administration."
-        : "Votre formulaire est enregistré. Le statut de la visite a été actualisé.";
+      message.textContent = "Votre formulaire est enregistré. Tout remboursement approuvé sera crédité au Wallet NEXA.";
       await loadAppointments();
       await loadHomeVisitReports();
     } catch (error) {
@@ -1471,7 +1404,7 @@ function appendNursingVisit(container, visit) {
   } else if (visit.status === "ADMIN_REVIEW_REQUIRED") {
     section.append(makeText("p", "nexa-patient-appointments__detail", "NEXA examinera votre signalement avant toute clôture ou décision de remboursement."));
   } else if (visit.status === "CASH_REFUND_PENDING") {
-    section.append(makeText("p", "nexa-patient-appointments__detail", "L’administration doit exécuter et consigner manuellement le remboursement en espèces du prix total de la période. Les frais restent acquis à NEXARIS."));
+    section.append(makeText("p", "nexa-patient-appointments__detail", "Votre ancienne demande sera reprise selon la règle actuelle. Tout remboursement approuvé sera crédité au Wallet NEXA; les frais restent acquis à NEXARIS."));
   } else if (visit.status === "REFUND_PENDING_ADMIN") {
     section.append(makeText("p", "nexa-patient-appointments__detail", "NEXA a autorisé le remboursement du prix total de la période. Le crédit Wallet sera enregistré dans la file administrative; les frais ne sont pas remboursés."));
   }
@@ -1581,11 +1514,6 @@ function renderNursingVisitFeedbackForm(visit) {
   signatureConsent.required = true;
   const confirmationLabel = makeFieldLabel("Je confirme que mes réponses décrivent cette prestation.", confirmed);
   const signatureLabel = makeFieldLabel("J’accepte l’enregistrement de mon nom comme signature électronique du compte rendu.", signatureConsent);
-  const cashRequest = document.createElement("input");
-  cashRequest.type = "checkbox";
-  const cashLabel = makeFieldLabel("Je demande un remboursement en espèces pour cet écart; l’administration le traitera manuellement.", cashRequest);
-  cashLabel.hidden = true;
-
   const updateFields = () => {
     const providerPresent = presence.value === "yes";
     identity.disabled = !providerPresent || !presence.value;
@@ -1602,9 +1530,6 @@ function renderNursingVisitFeedbackForm(visit) {
     }
     presenceFields.hidden = !providerPresent;
     ratingsFieldset.hidden = !providerPresent;
-    const discrepancy = presence.value === "no" || identity.value === "no" || ["PARTIAL", "NOT_COMPLETED"].includes(completion.value);
-    cashLabel.hidden = !discrepancy;
-    if (!discrepancy) cashRequest.checked = false;
   };
   [presence, identity, completion].forEach((control) => control.addEventListener("change", updateFields));
   updateFields();
@@ -1620,7 +1545,6 @@ function renderNursingVisitFeedbackForm(visit) {
     makeFieldLabel("Signature donnée par", signerRole),
     confirmationLabel,
     signatureLabel,
-    cashLabel,
   );
   const message = makeText("p", "nexa-home-visit-feedback__message", "");
   message.setAttribute("role", "status");
@@ -1645,7 +1569,7 @@ function renderNursingVisitFeedbackForm(visit) {
       } : {}),
       comment: comment.value.trim(), signatureName: signerName.value.trim(), signerRole: signerRole.value,
       patientConfirmed: confirmed.checked, signatureConsent: signatureConsent.checked,
-      ...(cashRequest.checked ? { refundMethod: "CASH_MANUAL" } : { refundMethod: "NEXA_WALLET" }),
+      refundMethod: "NEXA_WALLET",
     };
     try {
       const result = await requestNexaFunction(currentUser, "nexaPatientNursingVisitFeedback", "POST", payload);
@@ -1656,9 +1580,7 @@ function renderNursingVisitFeedbackForm(visit) {
       updateRenderedPatientNursingVisit(updatedVisit);
       message.textContent = result.patientCode
         ? "Compte rendu enregistré. Votre code de clôture est visible ci-dessous et dans votre espace patient."
-        : result.visitStatus === "CASH_REFUND_PENDING"
-          ? "Compte rendu envoyé. L’administration traitera manuellement votre demande en espèces."
-          : "Compte rendu envoyé. NEXA examinera le signalement avant toute clôture ou décision de remboursement.";
+        : "Compte rendu envoyé. NEXA examinera le signalement avant toute clôture ou décision de remboursement. Tout remboursement approuvé sera crédité au Wallet NEXA.";
       await Promise.all([loadOrders(), loadNursingVisitReports()]);
     } catch (error) {
       message.textContent = error instanceof NexaApiError ? error.message : "Le compte rendu ne peut pas être enregistré pour le moment.";
@@ -1677,7 +1599,8 @@ function renderDiagnosticOrder(order) {
     ? "Réservation expirée · période libérée"
     : diagnosticOrderStatusLabels[order.status] || order.status || "État indisponible";
   const providerFallback = order.kind === "pharmacy" ? "Pharmacie NEXA"
-    : order.kind === "nursing" ? "Infirmier·ère NEXARIS" : "Centre NEXA";
+    : order.kind === "nursing" ? "Infirmier·ère NEXARIS"
+      : order.kind === "document-print" ? "Administration NEXARIS" : "Centre NEXA";
   details.append(
     makeText("h3", "", `${order.orderNumber} · ${order.providerName || providerFallback}`),
     makeText("p", "nexa-patient-appointments__date", appointmentDate(order.createdAt)),
@@ -1749,66 +1672,29 @@ function renderDiagnosticOrder(order) {
   }
   if (order.status === "REFUNDED" && order.refundStatus === "COMPLETED") {
     const refundText = order.refundMethod === "CASH_MANUAL"
-      ? "L’administration a enregistré le remboursement manuel en espèces. Les frais de transaction ne sont pas remboursés."
+      ? "Un remboursement antérieur a été enregistré. Les remboursements NEXARIS suivent maintenant la règle Wallet uniquement."
       : "Le prix du service a été crédité à votre Wallet NEXA. Les frais de transaction ne sont pas remboursés.";
     details.append(makeText("p", "nexa-patient-appointments__detail", refundText));
-  } else if (order.kind === "nursing" && order.status === "PAYMENT_REVIEW_REQUIRED" && order.paymentStatus === "PAID" && order.refundRequired === true) {
-    if (order.refundStatus === "PENDING_MANUAL_CASH" || order.requestedRefundMethod === "CASH_MANUAL") {
-      details.append(makeText("p", "nexa-patient-appointments__detail", "Votre demande de remboursement en espèces est en attente de traitement manuel par l’administration. Seul le prix de la période peut être remboursé; les frais de transaction restent acquis à NEXARIS."));
-    } else {
+  } else if (["PROVIDER_REFUSED", "PAYMENT_REVIEW_REQUIRED"].includes(order.status) && order.paymentStatus === "PAID" && order.refundRequired === true) {
+    const legacyCashRequest = order.refundStatus === "PENDING_MANUAL_CASH" || order.requestedRefundMethod === "CASH_MANUAL";
+    const walletRequestPending = order.requestedRefundMethod === "NEXA_WALLET" && order.refundStatus === "PENDING_REVIEW";
+    const message = makeText("p", "nexa-patient-appointments__detail", legacyCashRequest
+      ? "Votre ancienne demande est reprise selon la règle actuelle. Tout remboursement approuvé sera crédité au Wallet NEXA; les frais de transaction ne sont pas remboursés."
+      : walletRequestPending
+        ? "Votre demande de remboursement au Wallet NEXA attend l’examen de l’administration. Les frais de transaction ne sont pas remboursés."
+        : "Si un remboursement est nécessaire, demandez l’examen de votre dossier. Le prix du service approuvé sera crédité au Wallet NEXA; les frais de transaction ne sont pas remboursés.");
+    details.append(message);
+    if (!walletRequestPending) {
       const refundMessage = makeText("p", "nexa-patient-appointments__detail", "");
-      const cashButton = document.createElement("button");
-      cashButton.type = "button";
-      cashButton.className = "nexa-patient-appointments__pay nexa-patient-appointments__pay--secondary";
-      cashButton.textContent = "Demander un remboursement en espèces";
-      cashButton.addEventListener("click", () => { void requestDiagnosticCashRefund(order.id, cashButton, refundMessage); });
-      details.append(
-        makeText("p", "nexa-patient-appointments__detail", "La période n’a pas pu être confirmée. NEXA traite le remboursement du prix au Wallet; vous pouvez demander des espèces, qui seront remises manuellement par l’administration. Les frais de transaction ne sont pas remboursés."),
-        cashButton,
-        refundMessage,
-      );
+      const walletButton = document.createElement("button");
+      walletButton.type = "button";
+      walletButton.className = "nexa-patient-appointments__pay nexa-patient-appointments__pay--secondary";
+      walletButton.textContent = "Demander le remboursement au Wallet";
+      walletButton.addEventListener("click", () => { void requestDiagnosticWalletRefund(order.id, walletButton, refundMessage); });
+      details.append(walletButton, refundMessage);
     }
-  } else if (order.status === "PROVIDER_REFUSED" && order.paymentStatus === "PAID" && order.refundRequired === true) {
-    if (order.refundStatus === "PENDING_MANUAL_CASH" || order.requestedRefundMethod === "CASH_MANUAL") {
-      details.append(makeText("p", "nexa-patient-appointments__detail", "Votre demande de remboursement en espèces est en attente de traitement manuel par l’administration. Seul le prix du service peut être remboursé; les frais de transaction restent acquis à NEXARIS."));
-    } else if (order.refundStatus === "COMPLETED" && order.refundMethod === "CASH_MANUAL") {
-      details.append(makeText("p", "nexa-patient-appointments__detail", "L’administration a enregistré le remboursement manuel en espèces. Les frais de transaction ne sont pas remboursés."));
-    } else if (order.refundStatus === "COMPLETED" && order.refundMethod === "NEXA_WALLET") {
-      details.append(makeText("p", "nexa-patient-appointments__detail", "Le prix du service a été crédité à votre Wallet NEXA. Les frais de transaction ne sont pas remboursés."));
-    } else {
-      const refundMessage = makeText("p", "nexa-patient-appointments__detail", "");
-      const cashButton = document.createElement("button");
-      cashButton.type = "button";
-      cashButton.className = "nexa-patient-appointments__pay nexa-patient-appointments__pay--secondary";
-      cashButton.textContent = "Demander un remboursement en espèces";
-      cashButton.addEventListener("click", () => { void requestDiagnosticCashRefund(order.id, cashButton, refundMessage); });
-      details.append(makeText("p", "nexa-patient-appointments__detail", "Le centre a refusé cette commande. Vous pouvez demander un crédit Wallet du prix du service ou une remise en espèces traitée manuellement par l’administration. Les frais ne sont pas remboursés."), cashButton, refundMessage);
-    }
-  }
-  const cashRefundPending = order.refundStatus === "PENDING_MANUAL_CASH" || order.requestedRefundMethod === "CASH_MANUAL";
-  const canRequestCashRefund = order.kind !== "nursing" && order.status === "PAYMENT_REVIEW_REQUIRED" &&
-    order.settlementStatus === "REVIEW_REQUIRED" && order.paymentStatus === "PAID" && order.refundRequired === true &&
-    !cashRefundPending && order.refundStatus !== "COMPLETED" && order.refundMethod !== "NEXA_WALLET";
-  const hasSettlementReview = order.kind !== "nursing" &&
-    (order.settlementStatus === "REVIEW_REQUIRED" || (order.refundRequired && order.status !== "PROVIDER_REFUSED"));
-  if (order.status !== "REFUNDED" && order.refundStatus !== "COMPLETED" && hasSettlementReview) {
-    details.append(makeText("p", cashRefundPending ? "nexa-patient-appointments__detail" : "nexa-patient-appointments__record-error",
-      cashRefundPending
-        ? "Votre demande de remboursement en espèces est en attente de traitement manuel par l’administration. Les frais de transaction ne sont pas remboursés."
-        : "NEXA doit rapprocher ce paiement. Ne payez pas une seconde fois; l’administration vous informera du remboursement du prix du service."));
-    if (canRequestCashRefund) {
-      const refundMessage = makeText("p", "nexa-patient-appointments__detail", "");
-      const cashButton = document.createElement("button");
-      cashButton.type = "button";
-      cashButton.className = "nexa-patient-appointments__pay nexa-patient-appointments__pay--secondary";
-      cashButton.textContent = "Demander un remboursement en espèces";
-      cashButton.addEventListener("click", () => { void requestDiagnosticCashRefund(order.id, cashButton, refundMessage); });
-      details.append(
-        makeText("p", "nexa-patient-appointments__detail", "Si le prix du service doit être remboursé, vous pouvez demander une remise en espèces que l’administration effectuera manuellement. Les frais de transaction ne sont pas remboursés."),
-        cashButton,
-        refundMessage,
-      );
-    }
+  } else if (order.settlementStatus === "REVIEW_REQUIRED" && order.paymentStatus === "PAID") {
+    details.append(makeText("p", "nexa-patient-appointments__record-error", "NEXA doit rapprocher ce paiement. Ne payez pas une seconde fois; l’administration vous informera de la suite."));
   }
   item.append(details);
   return item;

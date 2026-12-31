@@ -1,0 +1,18 @@
+.document-print-card { display:grid; gap:.8rem; }
+.document-print-card h2 { margin:.1rem 0; }
+.document-print-card form:not([hidden]) { display:grid; gap:.65rem; }
+.document-print-card label { color:#24564c; font-weight:700; }
+.document-print-card input:not([type=file]),.document-print-card select { box-sizing:border-box; width:100%; min-height:44px; padding:.6rem .7rem; border:1px solid #bed4cc; border-radius:9px; background:#fff; color:#163c34; font:inherit; }
+.document-print-card input[type=file] { display:block; max-width:100%; padding:.5rem 0; color:#244c43; font:inherit; }
+.document-print-card :is(input,select,button,a):focus-visible { outline:3px solid #64bea5; outline-offset:2px; }
+.document-print-date-range { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem; margin:0; padding:.85rem; border:1px solid #cbded7; border-radius:10px; }
+.document-print-date-range legend { grid-column:1/-1; padding:0 .25rem; color:#17483f; font-weight:800; }
+.document-print-hint,.document-print-policy { margin:.15rem 0; color:#54736a; font-size:.87rem; line-height:1.55; }
+.document-print-policy { padding:.8rem; border-left:3px solid #2b806d; border-radius:6px; background:#f0f7f4; }
+.document-print-heading,.document-print-actions { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.65rem; }
+.document-print-requests { display:grid; gap:.8rem; margin:0; padding:0; list-style:none; }
+.document-print-request-item { display:grid; gap:.4rem; padding:1rem; border:1px solid #d2e1dc; border-radius:12px; background:#fbfdfc; }
+.document-print-status { color:#175847; font-weight:750; }
+.document-print-back { text-align:center; }
+.document-print-back a { color:#175847; }
+@media(max-width:600px) { .document-print-date-range { grid-template-columns:1fr; } .document-print-actions { align-items:stretch; flex-direction:column; } .document-print-actions .nexa-auth-button { width:100%; } }

@@ -30,6 +30,7 @@ function isProfessionalDestination() {
     "/espace-professionnel-infirmier.html",
     "/espace-centre.html",
     "/espace-pharmacie.html",
+    "/demande-documents.html",
   ]);
   return professionalPages.has(new URL(safeNext(), window.location.href).pathname);
 }
@@ -54,8 +55,12 @@ async function completeSignIn(user) {
   if (redirecting) return;
   redirecting = true;
   try {
+    if (new URL(safeNext(), window.location.href).pathname === "/demande-documents.html") {
+      window.location.replace(safeNext());
+      return;
+    }
     const result = await initializePatientProfile(user);
-    if (!result.profileComplete && !isProfessionalDestination()) {
+    if (!result.profileComplete) {
       window.location.replace("./inscription.html?completer=1&next=" + encodeURIComponent(safeNext()));
       return;
     }
