@@ -217,6 +217,24 @@ test("manual cash refunds are rejected because every refund must use Wallet", as
   assert.equal((await db.collection("nexaRefundLedger").get()).size, 0);
 });
 
+test("settlement alerts cannot record a manual cash or MonCash refund", async () => {
+  for (const refundMethod of ["CASH_MANUAL", "MONCASH_MANUAL"]) {
+    const result = await call(adminEndpoints.nexaAdminPaymentSettlementAlerts, {
+      body: {
+        alertId: "settlement-alert-policy-001",
+        note: "Le remboursement doit passer par le Wallet NEXA.",
+        resolve: true,
+        refundMethod,
+        refundReference: "REF-TEST-0001",
+      },
+    });
+    assert.equal(result.statusCode, 409);
+    assert.equal(result.body.code, "wallet-only-refunds");
+  }
+  assert.equal((await db.collection("nexaRefundLedger").get()).size, 0);
+  assert.equal((await db.collection("adminAuditLogs").get()).size, 0);
+});
+
 test("pharmacy returns stay quarantined, never restock, and are idempotent", async () => {
   const order = await createSettledOrder({
     id: "pharmacy-return-001",
