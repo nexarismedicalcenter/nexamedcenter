@@ -11,6 +11,7 @@ const REGION = "us-east4";
 const ORDER_PAGE_SIZE = 25;
 const PRODUCT_REVIEW_PAGE_SIZE = 50;
 const MAX_ORDER_REQUEST_BYTES = 8_192;
+const MAX_PHARMACY_PATIENT_ORDERS = 2_000;
 
 function parseProductReviewCursor(value, ApiError) {
   if (value === undefined) return { after: null, done: false };
@@ -1790,6 +1791,72 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
+  const nexaAdminPharmacyPatientSummary = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
+    if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
+    if (req.method === "OPTIONS") return res.status(204).end();
+    if (req.method !== "GET") { res.set("Allow", "GET, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
+    try {
+      const admin = await requireNexaRootAdmin(req, "admin-pharmacy-patient-summary", 20);
+      const patientUid = typeof req.query?.patientUid === "string" ? req.query.patientUid.trim() : "";
+      if (!/^[A-Za-z0-9_-]{10,128}$/.test(patientUid)) {
+        throw new ApiError(400, "invalid-pharmacy-patient", "La référence du compte patient n’est pas valide.");
+      }
+
+      const patientSnapshot = await db.collection("patientProfiles").doc(patientUid).get();
+      if (!patientSnapshot.exists) throw new ApiError(404, "pharmacy-patient-not-found", "Ce compte patient n’existe pas.");
+
+      const ordersSnapshot = await db.collection("nexaOrders")
+        .where("patientUid", "==", patientUid)
+        .where("kind", "==", "pharmacy")
+        .select("paymentStatus", "amount", "refundedAmount", "createdAt")
+        .limit(MAX_PHARMACY_PATIENT_ORDERS + 1)
+        .get();
+      if (ordersSnapshot.docs.length > MAX_PHARMACY_PATIENT_ORDERS) {
+        throw new ApiError(400, "pharmacy-patient-summary-too-large", "Ce compte a trop de commandes pour une synthèse complète. Utilisez une période de recherche plus courte.");
+      }
+
+      let totalSpent = 0;
+      let refundedAmount = 0;
+      let lastOrderAt = "";
+      for (const document of ordersSnapshot.docs) {
+        const order = document.data() || {};
+        const paymentStatus = clean(order.paymentStatus, 40).toUpperCase();
+        const amount = Number.isSafeInteger(order.amount) && order.amount >= 0 && order.amount <= 10_000_000
+          ? order.amount
+          : 0;
+        if (["PAID", "REFUNDED"].includes(paymentStatus)) totalSpent += amount;
+
+        const hasRefundedAmount = Number.isSafeInteger(order.refundedAmount) && order.refundedAmount >= 0 && order.refundedAmount <= 10_000_000;
+        if (hasRefundedAmount) refundedAmount += order.refundedAmount;
+        else if (paymentStatus === "REFUNDED") refundedAmount += amount;
+
+        const createdAt = isoDate(order.createdAt);
+        if (createdAt && createdAt > lastOrderAt) lastOrderAt = createdAt;
+      }
+
+      const summary = {
+        orderCount: ordersSnapshot.docs.length,
+        totalSpent,
+        refundedAmount,
+        lastOrderAt,
+        currency: "HTG",
+      };
+      await db.collection("adminAuditLogs").doc().create({
+        actorUid: admin.uid,
+        action: "pharmacy_patient_summary_viewed",
+        patientUidHash: createHash("sha256").update(patientUid).digest("hex").slice(0, 24),
+        orderCount: summary.orderCount,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      res.set("Cache-Control", "no-store, max-age=0");
+      return res.status(200).json({ ok: true, summary });
+    } catch (error) {
+      if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
+      logger.error("NEXA admin pharmacy patient summary failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "admin-pharmacy-patient-summary-unavailable", "La synthèse pharmacie du patient n’est pas accessible.");
+    }
+  });
+
   const nexaAdminPharmacyReport = onRequest({ region: REGION, maxInstances: 5 }, async (req, res) => {
     if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
     if (req.method === "OPTIONS") return res.status(204).end();
@@ -1900,5 +1967,5 @@ module.exports = function createNexaAdminPharmacyFunctions(dependencies) {
     }
   });
 
-  return { nexaAdminDashboardAccess, nexaAdminPharmacyStaffRoles, nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacySettings, nexaAdminPharmacyDeliveryZones, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyReport };
+  return { nexaAdminDashboardAccess, nexaAdminPharmacyStaffRoles, nexaAdminPharmacyProducts, nexaAdminPharmacyPromotions, nexaAdminPharmacyReferences, nexaAdminPharmacySettings, nexaAdminPharmacyDeliveryZones, nexaAdminPharmacyInventory, nexaAdminPharmacyInventoryAlerts, nexaAdminPharmacyAlerts, nexaAdminPharmacyStockMovements, nexaAdminPharmacyQuarantinedReturns, nexaAdminPharmacyIncidents, nexaAdminPharmacyOrders, nexaAdminPharmacyPatientSummary, nexaAdminPharmacyReport };
 };
