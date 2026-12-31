@@ -114,6 +114,10 @@ function cleanNursingText(value, maximum) {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, maximum) : "";
 }
 
+function cleanClinicalRecordText(value, maximum) {
+  return typeof value === "string" ? value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, " ").trim().slice(0, maximum) : "";
+}
+
 function pharmacyLocalDate(now = Date.now()) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Port-au-Prince", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(now));
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
@@ -2545,6 +2549,109 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     return res.status(200).json({ ok: true, records, nextCursor });
   });
 
+  const nexaAdminClinicalRecordDetails = requestHandler({ methods: ["GET"], action: "admin-clinical-record-detail", limit: 20 }, async (req, res, admin) => {
+    const rawRecordId = req.query?.recordId;
+    const recordId = typeof rawRecordId === "string" ? rawRecordId.trim() : "";
+    if (!/^[A-Za-z0-9_-]{10,200}$/.test(recordId)) {
+      throw new ApiError(400, "invalid-clinical-record-id", "La référence du dossier n’est pas valide.");
+    }
+
+    const recordRef = db.collection("electronicPatientRecords").doc(recordId);
+    const snapshot = await recordRef.get();
+    if (!snapshot.exists) throw new ApiError(404, "clinical-record-not-found", "Ce dossier clinique n’est pas accessible.");
+    const source = snapshot.data() || {};
+    const rawContent = source.clinicalContent && typeof source.clinicalContent === "object" && !Array.isArray(source.clinicalContent)
+      ? source.clinicalContent
+      : {};
+    const textFields = [
+      "consultationReason", "history", "relevantHistory", "allergies", "currentTreatments", "symptoms",
+      "clinicalObservations", "clinicalAssessment", "diagnoses", "carePlan", "recommendations", "followUp", "additionalNotes",
+    ];
+    const clinicalContent = Object.fromEntries(textFields.map((field) => [field, cleanClinicalRecordText(rawContent[field], 5_000)]));
+    const rawVitals = rawContent.patientVitals && typeof rawContent.patientVitals === "object" && !Array.isArray(rawContent.patientVitals)
+      ? rawContent.patientVitals
+      : {};
+    const patientVitals = {};
+    for (const field of ["systolic", "diastolic", "heartRate", "respiratoryRate", "spo2", "glycemia", "temperature", "weight", "height"]) {
+      const value = rawVitals[field];
+      patientVitals[field] = typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1_000_000 ? value : null;
+    }
+    for (const field of ["weightUnit", "heightUnit"]) patientVitals[field] = cleanNursingText(rawVitals[field], 10);
+    clinicalContent.patientVitals = patientVitals;
+    clinicalContent.medications = Array.isArray(rawContent.medications) ? rawContent.medications.slice(0, 50).flatMap((raw) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+      const medication = {
+        name: cleanClinicalRecordText(raw.name, 180), dosage: cleanClinicalRecordText(raw.dosage, 120), form: cleanClinicalRecordText(raw.form, 120),
+        route: cleanClinicalRecordText(raw.route, 120), instructions: cleanClinicalRecordText(raw.instructions, 300), duration: cleanClinicalRecordText(raw.duration, 120),
+        quantity: typeof raw.quantity === "number" && Number.isFinite(raw.quantity) && Math.abs(raw.quantity) <= 1_000_000 ? raw.quantity : null,
+      };
+      return medication.name ? [medication] : [];
+    }) : [];
+    for (const field of ["laboratoryTests", "imagingExams"]) {
+      clinicalContent[field] = Array.isArray(rawContent[field]) ? rawContent[field].slice(0, 50).map((item) => cleanNursingText(item, 250)).filter(Boolean) : [];
+    }
+
+    const addendaSnapshot = await recordRef.collection("addenda").orderBy("createdAt", "asc").limit(100).get();
+    const addenda = addendaSnapshot.docs.flatMap((document) => {
+      const item = document.data() || {};
+      const patientUid = cleanString(source.patientUid, 128);
+      const providerUid = cleanString(source.providerUid, 128);
+      const isLinked = source.appointmentId
+        ? item.appointmentId === source.appointmentId
+        : item.recordId === recordId;
+      if (!patientUid || !providerUid || !isLinked || item.patientUid !== patientUid || item.providerUid !== providerUid) return [];
+      return [{
+        id: document.id,
+        reason: cleanClinicalRecordText(item.reason, 500),
+        content: cleanClinicalRecordText(item.content, 5_000),
+        signatureName: cleanNursingText(item.signatureName, 180),
+        createdAt: appointmentIso(item.createdAt),
+      }];
+    });
+
+    const signature = source.signature && typeof source.signature === "object" && !Array.isArray(source.signature)
+      ? {
+        name: cleanNursingText(source.signature.name, 180),
+        specialty: cleanNursingText(source.signature.specialty, 160),
+        signedAt: cleanNursingText(source.signature.signedAt, 80),
+      }
+      : null;
+    const auditEntry = {
+      actorUid: admin.uid,
+      action: "admin_clinical_record_accessed",
+      recordId,
+      ...(source.appointmentId ? { appointmentId: cleanString(source.appointmentId, 200) } : {}),
+      createdAt: FieldValue.serverTimestamp(),
+    };
+    await Promise.all([
+      db.collection("clinicalAuditLogs").doc().create(auditEntry),
+      db.collection("adminAuditLogs").doc().create({
+        actorUid: admin.uid,
+        action: "admin_clinical_record_accessed",
+        resource: `electronicPatientRecords/${recordId}`,
+        createdAt: FieldValue.serverTimestamp(),
+      }),
+    ]);
+
+    return res.status(200).json({ ok: true, record: {
+      id: recordId,
+      recordNumber: cleanString(source.recordNumber, 100),
+      patientName: cleanNursingText(source.patientName, 160),
+      patientNumber: cleanString(source.patientNumber || source.patientId, 24),
+      providerName: cleanNursingText(source.providerName, 160),
+      specialtyName: cleanNursingText(source.specialtyName, 120),
+      type: cleanString(source.type || source.recordType || (source.appointmentId ? "APPOINTMENT" : "CLINICAL"), 40),
+      status: cleanString(source.status, 40) || "UNKNOWN",
+      version: Number.isSafeInteger(source.version) && source.version > 0 ? source.version : 1,
+      createdAt: appointmentIso(source.createdAt),
+      updatedAt: appointmentIso(source.updatedAt),
+      finalizedAt: appointmentIso(source.finalizedAt),
+      clinicalContent,
+      signature,
+      addenda,
+    } });
+  });
+
   const nexaAdminOverview = requestHandler({ methods: ["GET"], action: "admin-overview", limit: 60 }, async (_req, res) => {
     const collectionNames = [
       "patientProfiles",
@@ -2653,5 +2760,5 @@ module.exports = function createNexaAdminFunctions(dependencies) {
     });
   });
 
-  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminPrescriptionValidity, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorPricing, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminClinicalRecords, nexaAdminOverview, nexaAdminAccounts };
+  return { nexaAdminPartialServiceRefunds, nexaAdminWalletRefunds, nexaAdminPaymentSettlementAlerts, nexaAdminTransactionFeeSettings, nexaAdminProfessionalCommissionSettings, nexaAdminPrescriptionValidity, nexaAdminNursingServiceSettings, nexaAdminNursingApplications, nexaAdminDoctorPricing, nexaAdminDoctorApplications, nexaAdminPartnerApplications, nexaAdminAppointments, nexaAdminConsultationSummary, nexaAdminAgenda, nexaAdminPayments, nexaAdminNotificationSummary, nexaAdminAuditLogs, nexaAdminClinicalAuditLogs, nexaAdminClinicalRecords, nexaAdminClinicalRecordDetails, nexaAdminOverview, nexaAdminAccounts };
 };
