@@ -46,6 +46,7 @@ const createNexaPharmacyCommerceFunctions = require("./nexa-pharmacy-commerce");
 const createNexaTeleconsultationFunctions = require("./nexa-teleconsultation");
 const createNexaSessionMessageFunctions = require("./nexa-session-messages");
 const createNexaHomeVisitFunctions = require("./nexa-home-visits");
+const createNexaDocumentPrintFunctions = require("./nexa-document-print");
 
 const NEXA_PROJECT_ID = "nexaris-1339d";
 const FUNCTION_REGION = "us-east4";
@@ -61,7 +62,7 @@ const HOME_VISIT_DURATION_MINUTES = 60;
 const HOME_VISIT_MIN_GAP_MINUTES = 120;
 const HOME_VISIT_DAILY_LIMIT = 5;
 const PAYMENT_REFERENCE_PATTERN = /^[A-Za-z0-9_-]{20,64}$/;
-const MONCASH_ORDER_RESOURCE_KINDS = { "laboratory-order": "laboratory", "imaging-order": "imaging", "pharmacy-order": "pharmacy", "nursing-order": "nursing" };
+const MONCASH_ORDER_RESOURCE_KINDS = { "laboratory-order": "laboratory", "imaging-order": "imaging", "pharmacy-order": "pharmacy", "nursing-order": "nursing", "document-print-order": "document-print" };
 let settlePaidDiagnosticOrderPayment = async () => null;
 let settlePaidPharmacyOrderPayment = async () => null;
 let settlePaidNursingOrderPayment = async () => null;
@@ -1925,6 +1926,8 @@ exports.pharmacyOrderMoncashCreate = exports.appointmentMoncashCreate;
 exports.pharmacyOrderMoncashStatus = exports.appointmentMoncashStatus;
 exports.nexaNursingOrderMoncashCreate = exports.appointmentMoncashCreate;
 exports.nexaNursingOrderMoncashStatus = exports.appointmentMoncashStatus;
+exports.nexaDocumentPrintMoncashCreate = exports.appointmentMoncashCreate;
+exports.nexaDocumentPrintMoncashStatus = exports.appointmentMoncashStatus;
 
 exports.nexaMoncashCallback = onRequest(
   { region: FUNCTION_REGION, secrets: [SMARTCUT_TO_NEXA_WEBHOOK_SECRET, RESEND_API_KEY] },
@@ -3220,8 +3223,26 @@ Object.assign(exports, {
   nexaDiagnosticOrderCreate: diagnosticCommerceFunctions.nexaDiagnosticOrderCreate,
   nexaPatientOrders: diagnosticCommerceFunctions.nexaPatientOrders,
   nexaDiagnosticOrderWalletPay: diagnosticCommerceFunctions.nexaDiagnosticOrderWalletPay,
+  nexaDocumentPrintWalletPay: diagnosticCommerceFunctions.nexaDiagnosticOrderWalletPay,
+  nexaPatientRequestDiagnosticWalletRefund: diagnosticCommerceFunctions.nexaPatientRequestDiagnosticWalletRefund,
   nexaPatientRequestDiagnosticCashRefund: diagnosticCommerceFunctions.nexaPatientRequestDiagnosticCashRefund,
 });
+
+Object.assign(exports, createNexaDocumentPrintFunctions({
+  db,
+  FieldValue,
+  storage,
+  ApiError,
+  requireUser,
+  requireAppCheckToken,
+  enforceUserRateLimit,
+  setCors,
+  fail,
+  logger,
+  getTransactionFeePolicy,
+  calculateTransactionAmounts,
+  createNexaNotification,
+}));
 
 const pharmacyCommerceFunctions = createNexaPharmacyCommerceFunctions({
   db,

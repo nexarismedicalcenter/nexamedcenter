@@ -368,21 +368,6 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         transaction.get(db.collection("paymentSettlementAlerts").where("resourceId", "==", appointmentId).limit(100)),
       ]);
 
-      if (source.requestedRefundMethod === "CASH_MANUAL" || source.refundStatus === "PENDING_MANUAL_CASH") {
-        if (ledgerSnapshot.exists || refundSnapshot.exists) throw new ApiError(409, "refund-ledger-conflict", "Le remboursement a déjà un mouvement Wallet enregistré.");
-        transaction.set(appointmentRef, { refundStatus: "PENDING_MANUAL_CASH", updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-        transaction.set(alertRef, {
-          resourceType: "appointment",
-          resourceId: appointmentId,
-          status: "open",
-          reason: "PROVIDER_NO_SHOW_CASH_REFUND_REQUESTED",
-          requestedRefundMethod: "CASH_MANUAL",
-          createdAt: alertSnapshot.exists ? alertSnapshot.get("createdAt") : FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        }, { merge: true });
-        return { manualCash: true, userUid: patientUid, amount };
-      }
-
       if (!isAgoraRtcEventsEnabled()) return { eligible: false, verificationUnavailable: true };
 
       const alerts = relatedAlerts.docs.filter((item) => item.get("resourceType") === "appointment");
@@ -453,13 +438,7 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
       return { alreadyProcessed: false, userUid: patientUid, amount, ledgerId, refundLedgerId };
     });
 
-    if (result.userUid && result.manualCash && typeof createNexaNotification === "function") {
-      await createNexaNotification(result.userUid, `appointment:${appointmentId}:provider-no-show-cash-review`, {
-        type: "appointment_cash_refund_review", title: "Remboursement en espèces à traiter",
-        body: "NEXA a transmis votre demande de remboursement en espèces à l’administration. Les frais de transaction ne sont pas remboursés.",
-        url: "/espace-patient.html",
-      }, appointmentId).catch((error) => logger.warn("NEXA no-show cash notification failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
-    } else if (result.userUid && !result.alreadyProcessed && typeof createNexaNotification === "function") {
+    if (result.userUid && !result.alreadyProcessed && typeof createNexaNotification === "function") {
       await createNexaNotification(result.userUid, `appointment:${appointmentId}:provider-no-show-wallet-refund`, {
         type: "wallet_refund_credited", title: "Remboursement crédité au portefeuille",
         body: `${new Intl.NumberFormat("fr-HT").format(result.amount)} HTG correspondant au prix du service sont crédités à votre portefeuille NEXA. Les frais de transaction ne sont pas remboursés.`,
@@ -541,7 +520,6 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
       const feeAmount = Number(appointment.transactionFee || 0);
       const serviceAmountMinor = Number.isSafeInteger(serviceAmount) && serviceAmount > 0 ? serviceAmount * 100 : 0;
       const transactionFeeMinor = Number.isSafeInteger(feeAmount) && feeAmount >= 0 ? feeAmount * 100 : 0;
-      const requestedCash = outcome === "PROVIDER_UNRESPONSIVE" && appointment.requestedRefundMethod === "CASH_MANUAL";
       const sessionUpdate = {
         ...commonUpdate,
         sessionStatus: "NO_SHOW", videoStatus: "ENDED", videoParticipants: {}, videoActiveSinceMs: null,
@@ -549,25 +527,14 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         noShowOutcome: outcome, noShowTriggeredBy: role, noShowAt: FieldValue.serverTimestamp(),
       };
       if (outcome === "PROVIDER_UNRESPONSIVE") {
-        needsWalletRefund = !requestedCash;
+        needsWalletRefund = true;
         transaction.set(appointmentRef, {
           ...sessionUpdate, status: "PROVIDER_NO_SHOW_REFUND_REQUIRED", refundRequired: true,
-          refundStatus: requestedCash ? "PENDING_MANUAL_CASH" : "PENDING_AUTO_REFUND",
-          ...(requestedCash ? {
-            refundRequestStatus: "REQUESTED",
-            refundRequestedAt: appointment.refundRequestedAt || FieldValue.serverTimestamp(),
-          } : {}),
+          refundStatus: "PENDING_AUTO_REFUND",
+          requestedRefundMethod: FieldValue.delete(), refundRequestStatus: FieldValue.delete(),
+          refundRequestedAt: FieldValue.delete(),
           noShowSettlement: { serviceAmountMinor, patientRefundMinor: serviceAmountMinor, providerAmountMinor: 0, transactionFeeRefunded: false },
         }, { merge: true });
-        if (requestedCash) {
-          transaction.set(alertRef, {
-            paymentRef: appointment.moncashPaymentRef,
-            resourceType: "appointment", resourceId: appointmentId, status: "open",
-            reason: "PROVIDER_NO_SHOW_CASH_REFUND_REQUESTED", requestedRefundMethod: "CASH_MANUAL",
-            refundRequestedByUid: patientUid,
-            createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
-          }, { merge: true });
-        }
       } else {
         transaction.set(appointmentRef, {
           ...sessionUpdate, status: "PATIENT_NO_SHOW_RETAINED", refundRequired: false,
@@ -608,12 +575,6 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         body: "Deux appels initiés par le patient sont restés sans réponse du médecin. Le prix du service est remboursé au patient; les frais de transaction ne sont pas remboursés.",
         url: "/espace-professionnel.html",
       }, appointmentId).catch((error) => logger.warn("NEXA provider no-show notification failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
-    } else if (outcome === "PROVIDER_UNRESPONSIVE" && !needsWalletRefund && patientUid && typeof createNexaNotification === "function") {
-      await createNexaNotification(patientUid, `appointment:${appointmentId}:provider-no-show-cash-review`, {
-        type: "appointment_cash_refund_review", title: "Remboursement en espèces à traiter",
-        body: "NEXA a transmis votre demande de remboursement en espèces à l’administration. Les frais de transaction ne sont pas remboursés.",
-        url: "/espace-patient.html",
-      }, appointmentId).catch((error) => logger.warn("NEXA no-show cash notification failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
     }
     return { outcome: outcome || undefined, needsWalletRefund };
   }
@@ -660,7 +621,6 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
       }
 
       const nowIso = new Date(nowMs).toISOString();
-      const requestedCash = appointment.requestedRefundMethod === "CASH_MANUAL";
       const serviceAmountMinor = amount * 100;
       const transactionFeeMinor = fee * 100;
       const update = {
@@ -675,7 +635,8 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         noShowReason: "PROVIDER_DID_NOT_ACCEPT",
         noShowAt: FieldValue.serverTimestamp(),
         refundRequired: true,
-        refundStatus: requestedCash ? "PENDING_MANUAL_CASH" : "PENDING_REVIEW",
+        refundStatus: "PENDING_REVIEW",
+        requestedRefundMethod: "NEXA_WALLET",
         settlementStatus: "REVIEW_REQUIRED",
         noShowSettlement: {
           serviceAmountMinor,
@@ -687,19 +648,6 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         updatedAt: FieldValue.serverTimestamp(),
       };
       transaction.set(appointmentRef, update, { merge: true });
-      if (requestedCash) {
-        transaction.set(alertRef, {
-          paymentRef,
-          resourceType: "appointment",
-          resourceId: appointmentId,
-          status: "open",
-          reason: "PROVIDER_NO_SHOW_CASH_REFUND_REQUESTED",
-          requestedRefundMethod: "CASH_MANUAL",
-          refundRequestedByUid: patientUid,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        }, { merge: true });
-      }
       transaction.create(auditRef, {
         actorUid: "system:nexa-unaccepted-appointment-reconciler",
         action: "teleconsultation_provider_no_show_review_required",
@@ -710,21 +658,17 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         occurredAt: new Date(nowMs),
         createdAt: FieldValue.serverTimestamp(),
       });
-      outcome = { patientUid, providerUid, requestedCash, amount };
+      outcome = { patientUid, providerUid, amount };
     });
 
     if (!outcome) return null;
     if (outcome.patientUid && typeof createNexaNotification === "function") {
-      await createNexaNotification(outcome.patientUid, outcome.requestedCash
-        ? `appointment:${appointmentId}:provider-no-show-cash-review`
-        : `appointment:${appointmentId}:provider-no-show-admin-review`, {
-        type: outcome.requestedCash ? "appointment_cash_refund_review" : "appointment_admin_review",
-        title: outcome.requestedCash ? "Remboursement en espèces à traiter" : "Téléconsultation transmise à l’administration",
-        body: outcome.requestedCash
-          ? "Le médecin n’a pas accepté votre téléconsultation à l’heure prévue. NEXA a transmis votre demande de remboursement en espèces à l’administration. Les frais de transaction ne sont pas remboursés."
-          : "Le médecin n’a pas accepté votre téléconsultation à l’heure prévue. Le dossier est en attente d’examen par l’administration NEXA. Aucun remboursement automatique n’a été effectué; les frais de transaction ne sont pas remboursables.",
+      await createNexaNotification(outcome.patientUid, `appointment:${appointmentId}:provider-no-show-admin-review`, {
+        type: "appointment_admin_review",
+        title: "Téléconsultation transmise à l’administration",
+        body: "Le médecin n’a pas accepté votre téléconsultation à l’heure prévue. Le dossier est en attente d’examen par l’administration NEXA. Aucun remboursement automatique n’a été effectué; le remboursement éventuel sera crédité au Wallet NEXA.",
         url: "/espace-patient.html",
-      }, appointmentId).catch((error) => logger.warn("NEXA unaccepted appointment cash notice failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
+      }, appointmentId).catch((error) => logger.warn("NEXA unaccepted appointment admin notice failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
     }
     if (outcome.providerUid && typeof createNexaNotification === "function") {
       await createNexaNotification(outcome.providerUid, `appointment:${appointmentId}:provider-did-not-accept`, {
@@ -778,13 +722,13 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
       }
       const appointmentId = typeof body.appointmentId === "string" ? body.appointmentId.trim() : "";
       const refundMethod = typeof body.refundMethod === "string" ? body.refundMethod : "";
-      if (!/^[A-Za-z0-9_-]{10,200}$/.test(appointmentId) || !["CASH_MANUAL", "NEXA_WALLET"].includes(refundMethod)) {
-        throw new ApiError(400, "invalid-refund-request", "Un rendez-vous et un mode de remboursement valides sont requis.");
+      if (!/^[A-Za-z0-9_-]{10,200}$/.test(appointmentId) || refundMethod !== "NEXA_WALLET") {
+        throw new ApiError(400, "wallet-only-refunds", "Tous les remboursements NEXARIS sont crédités au Wallet NEXA.");
       }
 
       const user = await requireUser(req);
       await requireAppCheckToken(req);
-      await enforceUserRateLimit(user.uid, "teleconsultation-cash-refund-preference", 10, 60_000);
+      await enforceUserRateLimit(user.uid, "teleconsultation-wallet-refund-preference", 10, 60_000);
 
       const appointmentRef = db.collection("appointments").doc(appointmentId);
       const profileRef = db.collection("patientProfiles").doc(user.uid);
@@ -813,7 +757,7 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         const noShowAfterUnansweredCalls = appointment.noShowTriggeredBy === "patient" &&
           unansweredCallCount(parseCallAttempts(appointment.videoCallAttempts), "patient") >= MAX_UNANSWERED_CALLS;
         const noShowPendingDecision = appointment.status === "PROVIDER_NO_SHOW_REFUND_REQUIRED" &&
-          appointment.refundRequired === true && ["PENDING_AUTO_REFUND", "PENDING_REVIEW"].includes(appointment.refundStatus) &&
+          appointment.refundRequired === true && ["PENDING_AUTO_REFUND", "PENDING_REVIEW", "PENDING_MANUAL_CASH"].includes(appointment.refundStatus) &&
           appointment.noShowOutcome === "PROVIDER_UNRESPONSIVE" &&
           (noShowAfterUnacceptedAppointment || noShowAfterUnansweredCalls) &&
           !consultationHasStarted;
@@ -829,10 +773,6 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
           !consultationHasStarted && String(appointment.sessionStatus || "").toUpperCase() !== "ACTIVE" &&
           String(appointment.videoStatus || "").toUpperCase() !== "ACTIVE";
         if (!noShowPendingDecision && !activeBeforeConsultation && !confirmedBeforeAcceptance) {
-          if (appointment.requestedRefundMethod === "CASH_MANUAL" && appointment.refundStatus === "PENDING_MANUAL_CASH" && refundMethod === "CASH_MANUAL") {
-            outcome = { requestedRefundMethod: "CASH_MANUAL", refundStatus: "PENDING_MANUAL_CASH", alreadyRequested: true };
-            return;
-          }
           throw new ApiError(409, "refund-preference-locked", "Le remboursement a commencé ou la séance n’est plus admissible; le mode ne peut pas être changé.");
         }
         if (refundMethod === "NEXA_WALLET" && appointment.requestedRefundMethod !== "CASH_MANUAL") {
@@ -856,39 +796,16 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         if (alertSnapshot.exists && alertSnapshot.get("status") === "resolved" && noShowPendingDecision) {
           throw new ApiError(409, "refund-review-already-closed", "L’administration a déjà clôturé le suivi de ce remboursement.");
         }
-
-        const requestedCash = refundMethod === "CASH_MANUAL";
-        if (!requestedCash && noShowPendingDecision) {
-          throw new ApiError(409, "cash-refund-request-locked", "Après le signalement de l’absence, la demande en espèces ne peut plus être annulée depuis cet espace.");
-        }
-
         const now = FieldValue.serverTimestamp();
-        if (requestedCash) {
+        if (noShowPendingDecision) {
           transaction.set(appointmentRef, {
-            requestedRefundMethod: "CASH_MANUAL",
-            refundRequestStatus: noShowPendingDecision ? "REQUESTED" : "PREFERENCE_RECORDED",
-            ...(noShowPendingDecision ? { refundRequestedAt: now } : { refundPreferenceAt: now }),
-            ...(noShowPendingDecision ? { refundStatus: "PENDING_MANUAL_CASH" } : {}),
+            requestedRefundMethod: "NEXA_WALLET",
+            refundRequestStatus: "REQUESTED",
+            refundRequestedAt: now,
+            refundStatus: "PENDING_REVIEW",
             updatedAt: now,
           }, { merge: true });
-          if (noShowPendingDecision) {
-            transaction.set(alertRef, {
-              paymentRef,
-              resourceType: "appointment",
-              resourceId: appointmentId,
-              status: alertSnapshot.exists && alertSnapshot.get("status") === "in_review" ? "in_review" : "open",
-              reason: "PROVIDER_NO_SHOW_CASH_REFUND_REQUESTED",
-              requestedRefundMethod: "CASH_MANUAL",
-              refundRequestedByUid: user.uid,
-              createdAt: alertSnapshot.exists ? alertSnapshot.get("createdAt") : now,
-              updatedAt: now,
-            }, { merge: true });
-          }
-          outcome = {
-            requestedRefundMethod: "CASH_MANUAL",
-            refundStatus: noShowPendingDecision ? "PENDING_MANUAL_CASH" : "PREFERENCE_RECORDED",
-            alreadyRequested: appointment.requestedRefundMethod === "CASH_MANUAL",
-          };
+          outcome = { requestedRefundMethod: "NEXA_WALLET", refundStatus: "PENDING_REVIEW", alreadyRequested: appointment.requestedRefundMethod === "NEXA_WALLET" };
         } else {
           transaction.update(appointmentRef, {
             requestedRefundMethod: FieldValue.delete(),
@@ -901,29 +818,29 @@ module.exports = function createNexaTeleconsultationFunctions(dependencies) {
         }
         transaction.create(auditRef, {
           actorUid: user.uid,
-          action: requestedCash ? "teleconsultation_cash_refund_preference_recorded" : "teleconsultation_cash_refund_preference_cancelled",
+          action: noShowPendingDecision ? "teleconsultation_wallet_refund_requested" : "teleconsultation_wallet_refund_preference_recorded",
           resource: `appointments/${appointmentId}`,
-          requestedRefundMethod: requestedCash ? "CASH_MANUAL" : "NEXA_WALLET",
-          ...(noShowPendingDecision && requestedCash ? { amountMinor: Number(appointment.amount) * 100, currency: "HTG" } : {}),
+          requestedRefundMethod: "NEXA_WALLET",
+          ...(noShowPendingDecision ? { amountMinor: Number(appointment.amount) * 100, currency: "HTG" } : {}),
           createdAt: now,
         });
       });
 
       res.set("Cache-Control", "no-store, max-age=0");
-      if (outcome?.refundStatus === "PENDING_MANUAL_CASH" && !outcome.alreadyRequested && typeof createNexaNotification === "function") {
-        await createNexaNotification(user.uid, `appointment:${appointmentId}:provider-no-show-cash-review-late`, {
-          type: "appointment_cash_refund_review",
-          title: "Demande de remboursement en espèces transmise",
-          body: "L’administration NEXA doit traiter manuellement votre demande. Les frais de transaction ne sont pas remboursés.",
+      if (outcome?.refundStatus === "PENDING_REVIEW" && !outcome.alreadyRequested && typeof createNexaNotification === "function") {
+        await createNexaNotification(user.uid, `appointment:${appointmentId}:provider-no-show-wallet-review-late`, {
+          type: "appointment_wallet_refund_review",
+          title: "Demande de remboursement transmise",
+          body: "L’administration NEXA examinera le remboursement au Wallet NEXA. Les frais de transaction ne sont pas remboursés.",
           url: "/espace-patient.html",
-        }, appointmentId).catch((error) => logger.warn("NEXA late cash refund notification failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
+        }, appointmentId).catch((error) => logger.warn("NEXA late Wallet refund notification failed", { errorName: error instanceof Error ? error.name : "unknown-error" }));
       }
       return res.status(200).json({ ok: true, ...outcome });
     } catch (error) {
       if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
-      logger.error("NEXA teleconsultation refund preference failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      logger.error("NEXA teleconsultation Wallet refund request failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
       res.set("Cache-Control", "no-store, max-age=0");
-      return fail(res, 500, "teleconsultation-refund-preference-failed", "La demande ne peut pas être enregistrée pour le moment.");
+      return fail(res, 500, "teleconsultation-refund-preference-failed", "La demande de remboursement Wallet ne peut pas être enregistrée pour le moment.");
     }
   });
 

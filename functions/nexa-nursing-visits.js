@@ -544,7 +544,8 @@ module.exports = function createNexaNursingVisitFunctions(dependencies) {
       const completion = cleanText(body.serviceCompletion, 32);
       const signatureName = cleanText(body.signatureName, 160);
       const signerRole = body.signerRole === "REPRESENTATIVE" ? "REPRESENTATIVE" : body.signerRole === "PATIENT" ? "PATIENT" : "";
-      const refundMethod = body.refundMethod === "CASH_MANUAL" ? "CASH_MANUAL" : "NEXA_WALLET";
+      const refundMethod = body.refundMethod === undefined ? "NEXA_WALLET" : body.refundMethod;
+      if (refundMethod !== "NEXA_WALLET") throw new ApiError(400, "wallet-only-refunds", "Tous les remboursements NEXARIS sont crédités au Wallet NEXA.");
       const ratingsInput = body.ratings && typeof body.ratings === "object" && !Array.isArray(body.ratings) ? body.ratings : {};
       const ratings = Object.fromEntries(RATING_KEYS.map((key) => [key, validRating(ratingsInput[key])]));
       const startsAt = parseHaitiLocalDateTime(cleanText(body.visitStartedLocal, 16));
@@ -557,7 +558,6 @@ module.exports = function createNexaNursingVisitFunctions(dependencies) {
         throw new ApiError(400, "nursing-feedback-times-invalid", "Pour une visite réalisée, indiquez les horaires et toutes les évaluations.");
       }
       const discrepancy = !present || !identityMatched || completion !== "COMPLETED";
-      if (!discrepancy && refundMethod === "CASH_MANUAL") throw new ApiError(400, "cash-refund-not-needed", "Une demande de remboursement n’est pas disponible pour une prestation confirmée.");
 
       const visitRef = db.collection("nexaNursingVisits").doc(visitId);
       const reportRef = db.collection("nexaNursingVisitReports").doc(visitId);
@@ -574,17 +574,13 @@ module.exports = function createNexaNursingVisitFunctions(dependencies) {
         const visit = visitSnapshot.data() || {};
         if (visit.status !== "SCHEDULED" || Date.now() < Date.parse(String(visit.scheduledAt || ""))) throw new ApiError(409, "nursing-visit-not-ready", "Le compte rendu devient disponible à partir de l’horaire convenu.");
         const orderRef = db.collection("nexaOrders").doc(cleanText(visit.orderId, 200));
-        const cashAlertRef = db.collection("paymentSettlementAlerts").doc(`nursing_visit_cash_${visit.orderId}`);
-        const [orderSnapshot, priorAlert] = await Promise.all([
-          transaction.get(orderRef),
-          refundMethod === "CASH_MANUAL" && discrepancy ? transaction.get(cashAlertRef) : Promise.resolve(null),
-        ]);
+        const orderSnapshot = await transaction.get(orderRef);
         if (!orderSnapshot.exists || orderSnapshot.get("kind") !== "nursing" || orderSnapshot.get("patientUid") !== user.uid ||
           orderSnapshot.get("providerUid") !== visit.providerUid || orderSnapshot.get("paymentStatus") !== "PAID" || orderSnapshot.get("refundRequired") === true) {
           throw new ApiError(409, "nursing-order-not-active", "Le paiement de cette période ne permet plus de confirmer une prestation.");
         }
         const now = FieldValue.serverTimestamp();
-        const nextStatus = !discrepancy ? "AWAITING_PROVIDER_CODE" : refundMethod === "CASH_MANUAL" ? "CASH_REFUND_PENDING" : "ADMIN_REVIEW_REQUIRED";
+        const nextStatus = !discrepancy ? "AWAITING_PROVIDER_CODE" : "ADMIN_REVIEW_REQUIRED";
         transaction.create(reportRef, {
           visitId, orderId: visit.orderId, patientUid: user.uid, providerUid: visit.providerUid,
           providerPresent: present, identityMatched, serviceCompletion: completion,
@@ -599,26 +595,8 @@ module.exports = function createNexaNursingVisitFunctions(dependencies) {
             patientConfirmed: true, submittedAt: now,
           },
           ...(code ? { patientCode: code, patientCodeHash: codeHash(visitId, code), codeIssuedAt: now } : {}),
-          ...(nextStatus === "CASH_REFUND_PENDING" ? { requestedRefundMethod: "CASH_MANUAL" } : {}),
           updatedAt: now,
         }, { merge: true });
-        if (nextStatus === "CASH_REFUND_PENDING") {
-          if (priorAlert?.exists && ["manual_cash_refund_confirmed", "manual_moncash_refund_confirmed"].includes(String(priorAlert.get("resolution") || ""))) {
-            throw new ApiError(409, "nursing-refund-already-recorded", "Un remboursement externe est déjà enregistré pour cette période.");
-          }
-          transaction.set(orderRef, {
-            status: "PAYMENT_REVIEW_REQUIRED", settlementStatus: "REVIEW_REQUIRED", refundRequired: true,
-            refundStatus: "PENDING_MANUAL_CASH", requestedRefundMethod: "CASH_MANUAL", refundRequestStatus: "REQUESTED",
-            refundRequestedAt: now, refundReviewReason: "NURSING_PATIENT_REPORTED_VISIT", updatedAt: now,
-            nursingReviewVisitId: visitId,
-          }, { merge: true });
-          transaction.set(cashAlertRef, {
-            paymentRef: cleanText(orderSnapshot.get("moncashPaymentRef"), 64), resourceType: "nursing-order", resourceId: visit.orderId,
-            reason: "NURSING_PATIENT_CASH_REFUND_REQUESTED", requestedRefundMethod: "CASH_MANUAL",
-            refundRequestedByUid: user.uid, refundRequestedAt: now, status: "open",
-            createdAt: priorAlert?.exists ? priorAlert.get("createdAt") : now,
-          }, { merge: true });
-        }
         transaction.create(reportAuditRef, {
           actorUid: user.uid, action: discrepancy ? "nursing_visit_patient_report_requires_review" : "nursing_visit_patient_report_submitted",
           resource: `nexaNursingVisits/${visitId}`, createdAt: now,
@@ -629,9 +607,7 @@ module.exports = function createNexaNursingVisitFunctions(dependencies) {
         type: "nursing_visit_patient_report", title: result.status === "AWAITING_PROVIDER_CODE" ? "Compte rendu patient reçu" : "Prestation infirmière à suivre par NEXA",
         body: result.status === "AWAITING_PROVIDER_CODE"
           ? "Le patient a confirmé la prestation. Saisissez son code de clôture dans votre espace infirmier."
-          : result.status === "CASH_REFUND_PENDING"
-            ? "Le patient a signalé un écart et demandé un remboursement en espèces; l’administration NEXA traitera la demande manuellement."
-            : "Le patient a signalé un écart de présence, d’identité ou de réalisation. NEXA examinera la prestation.",
+          : "Le patient a signalé un écart de présence, d’identité ou de réalisation. NEXA examinera la prestation.",
         url: "/espace-professionnel-infirmier.html",
       });
       if (code) {
@@ -918,9 +894,6 @@ module.exports = function createNexaNursingVisitFunctions(dependencies) {
             patientCode: newCode, patientCodeHash: codeHash(visitId, newCode), codeIssuedAt: now, updatedAt: now,
           }, { merge: true });
         } else {
-          if (orderSnapshot.get("requestedRefundMethod") === "CASH_MANUAL" || orderSnapshot.get("refundStatus") === "PENDING_MANUAL_CASH") {
-            throw new ApiError(409, "cash-refund-requested", "Le patient a demandé des espèces; traitez la demande dans les incidents de règlement.");
-          }
           // This legacy field stores the opaque payment-intent ID for both MonCash and Wallet nursing orders.
           const paymentRef = cleanText(orderSnapshot.get("moncashPaymentRef"), 64);
           if (!/^[A-Za-z0-9_-]{20,64}$/.test(paymentRef)) throw new ApiError(409, "nursing-payment-reference-invalid", "La référence de paiement ne peut pas être vérifiée.");

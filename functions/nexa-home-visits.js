@@ -323,9 +323,7 @@ module.exports = function createNexaHomeVisitFunctions(dependencies) {
         throw new ApiError(400, "feedback-confirmation-required", "Confirmez la présence, vos réponses et la signature électronique avant l’envoi.");
       }
       if (!COMPLETIONS.has(serviceCompletion) || !signatureName || !signerRole) throw new ApiError(400, "feedback-incomplete", "Indiquez l’état du service et le nom du patient ou de son représentant.");
-      if (!(refundMethod === "NEXA_WALLET" || refundMethod === "CASH_MANUAL") || (present && refundMethod !== "NEXA_WALLET")) {
-        throw new ApiError(400, "invalid-home-visit-refund-method", "Le remboursement en espèces est proposé uniquement si le médecin est absent.");
-      }
+      if (refundMethod !== "NEXA_WALLET") throw new ApiError(400, "wallet-only-refunds", "Tous les remboursements NEXARIS sont crédités au Wallet NEXA.");
       if (present && (RATING_KEYS.some((key) => ratings[key] === null) || !Number.isFinite(startsAt) || !Number.isFinite(endsAt) || startsAt >= endsAt || endsAt > Date.now())) {
         throw new ApiError(400, "visit-review-incomplete", "Pour une visite réalisée, indiquez les horaires et toutes les évaluations.");
       }
@@ -335,10 +333,7 @@ module.exports = function createNexaHomeVisitFunctions(dependencies) {
       const reportRef = db.collection("homeVisitMissionReports").doc(appointmentId);
       const patientRef = db.collection("patientProfiles").doc(user.uid);
       const auditRef = db.collection("paymentAuditLogs").doc();
-      const alertRef = db.collection("paymentSettlementAlerts").doc();
-      const adminAuditRef = db.collection("adminAuditLogs").doc();
       let providerUid = "";
-      let manualCash = false;
       let missionStatus = "";
       await db.runTransaction(async (transaction) => {
         const [appointmentSnapshot, reportSnapshot, patientSnapshot] = await Promise.all([
@@ -359,17 +354,6 @@ module.exports = function createNexaHomeVisitFunctions(dependencies) {
         if (!Number.isFinite(scheduledEnd) || Date.now() < scheduledEnd) throw new ApiError(409, "home-visit-not-finished", "Le formulaire devient disponible après l’heure prévue de fin de la visite.");
         providerUid = typeof appointment.providerUid === "string" ? appointment.providerUid : "";
         if (!providerUid) throw new ApiError(409, "home-visit-provider-unavailable", "Le professionnel associé à cette visite n’est pas disponible.");
-        if (!present && refundMethod === "CASH_MANUAL") {
-          const paymentRef = typeof appointment.moncashPaymentRef === "string" ? appointment.moncashPaymentRef : "";
-          const paymentSnapshot = await transaction.get(db.collection("paymentIntents").doc(paymentRef));
-          const payment = paymentSnapshot.data() || {};
-          if (!/^[A-Za-z0-9_-]{20,64}$/.test(paymentRef) || !paymentSnapshot.exists || payment.status !== "paid" ||
-            !["MONCASH", "SMART_WALLET", "NEXA_WALLET"].includes(String(payment.paymentMethod || "")) ||
-            payment.resourceType !== "appointment" || payment.resourcePath !== `appointments/${appointmentId}` || payment.uid !== user.uid ||
-            typeof appointmentPaymentMatches !== "function" || !appointmentPaymentMatches(appointment, payment) || String(payment.currency || "").toUpperCase() !== "HTG") {
-            throw new ApiError(409, "refund-payment-mismatch", "Le paiement de cette visite ne correspond pas à la demande.");
-          }
-        }
         const now = FieldValue.serverTimestamp();
         transaction.create(reportRef, {
           appointmentId, patientUid: user.uid, providerUid, providerPresent: present,
@@ -396,25 +380,13 @@ module.exports = function createNexaHomeVisitFunctions(dependencies) {
           }, { merge: true });
         } else {
           missionStatus = "PROVIDER_ABSENT_REFUND_REQUIRED";
-          manualCash = refundMethod === "CASH_MANUAL";
           transaction.set(appointmentRef, {
             status: "PROVIDER_NO_SHOW_REFUND_REQUIRED", refundRequired: true,
-            refundStatus: manualCash ? "PENDING_MANUAL_CASH" : "PENDING_AUTO_REFUND",
-            ...(manualCash ? { requestedRefundMethod: "CASH_MANUAL", refundRequestStatus: "REQUESTED", refundRequestedAt: now } : {}),
+            refundStatus: "PENDING_AUTO_REFUND",
+            requestedRefundMethod: FieldValue.delete(), refundRequestStatus: FieldValue.delete(), refundRequestedAt: FieldValue.delete(),
             homeVisitMissionStatus: missionStatus, homeVisitProviderPresent: false,
             homeVisitServiceCompletion: "NOT_COMPLETED", homeVisitNoShowReportedAt: now, updatedAt: now,
           }, { merge: true });
-          if (manualCash) {
-            transaction.create(alertRef, {
-              paymentRef: appointment.moncashPaymentRef, resourceType: "appointment", resourceId: appointmentId,
-              reason: "PATIENT_REQUESTED_CASH_REFUND", requestedRefundMethod: "CASH_MANUAL",
-              refundRequestedByUid: user.uid, refundRequestedAt: now, status: "open", createdAt: now,
-            });
-            transaction.create(adminAuditRef, {
-              actorUid: user.uid, action: "patient_cash_refund_requested", resource: `appointments/${appointmentId}`,
-              refundMethod: "CASH_MANUAL", amountMinor: Number(appointment.amount) * 100, currency: "HTG", createdAt: now,
-            });
-          }
         }
         transaction.create(auditRef, {
           actorUid: user.uid, action: present ? "home_visit_patient_feedback_submitted" : "home_visit_provider_absence_reported",
@@ -422,7 +394,7 @@ module.exports = function createNexaHomeVisitFunctions(dependencies) {
         });
       });
 
-      if (missionStatus === "PROVIDER_ABSENT_REFUND_REQUIRED" && !manualCash) {
+      if (missionStatus === "PROVIDER_ABSENT_REFUND_REQUIRED") {
         const refund = await creditNoShowWalletRefund(appointmentId);
         if (!refund.eligible) throw new ApiError(503, "home-visit-refund-pending", "Le formulaire est enregistré. Le crédit Wallet reste en attente; réessayez depuis votre espace.");
         await notify(providerUid, `home-visit:${appointmentId}:absence-reported`, {
@@ -432,13 +404,7 @@ module.exports = function createNexaHomeVisitFunctions(dependencies) {
         }, appointmentId);
         return res.status(200).json({ ok: true, missionStatus: "REFUNDED", refundMethod: "NEXA_WALLET" });
       }
-      if (manualCash) {
-        await notify(providerUid, `home-visit:${appointmentId}:absence-reported`, {
-          type: "home_visit_provider_absence_reported", title: "Visite à domicile déclarée non assurée",
-          body: "Le patient a demandé un remboursement en espèces. L’administration NEXA doit traiter cette demande manuellement.",
-          url: "/espace-professionnel.html",
-        }, appointmentId);
-      } else {
+      else {
         await notify(providerUid, `home-visit:${appointmentId}:patient-feedback`, {
           type: "home_visit_patient_feedback_submitted",
           title: missionStatus === "ADMIN_REVIEW_REQUIRED" ? "Visite à vérifier par NEXA" : "Formulaire patient reçu",
@@ -448,7 +414,7 @@ module.exports = function createNexaHomeVisitFunctions(dependencies) {
           url: "/espace-professionnel.html",
         }, appointmentId);
       }
-      return res.status(200).json({ ok: true, missionStatus, refundStatus: manualCash ? "PENDING_MANUAL_CASH" : undefined });
+      return res.status(200).json({ ok: true, missionStatus });
     } catch (error) {
       if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
       logger.error("NEXA patient home visit feedback failed", { errorName: error instanceof Error ? error.name : "unknown-error" });

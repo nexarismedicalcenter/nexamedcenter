@@ -7,7 +7,7 @@ const REGION = "us-east4";
 const HOLD_MINUTES = 30;
 const PATIENT_ORDER_PAGE_SIZE = 25;
 const PAYMENT_REFERENCE_PATTERN = /^[A-Za-z0-9_-]{20,64}$/;
-const ORDER_RESOURCE_KINDS = { "laboratory-order": "laboratory", "imaging-order": "imaging" };
+const ORDER_RESOURCE_KINDS = { "laboratory-order": "laboratory", "imaging-order": "imaging", "document-print-order": "document-print" };
 const RESULT_MIME_TYPES = ["application/pdf", "image/jpeg", "image/png"];
 const RESULT_CATEGORIES = {
   laboratory: new Set(["LAB_RESULT", "SUPPLEMENTAL"]),
@@ -290,13 +290,13 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
       }
       let ordersQuery = db.collection("nexaOrders")
         .where("patientUid", "==", user.uid)
-        .where("kind", "in", ["laboratory", "imaging", "pharmacy", "nursing"])
+        .where("kind", "in", ["laboratory", "imaging", "pharmacy", "nursing", "document-print"])
         .orderBy("createdAt", "desc");
       if (cursorSnapshot) ordersQuery = ordersQuery.startAfter(cursorSnapshot);
       const snapshot = await ordersQuery.limit(PATIENT_ORDER_PAGE_SIZE + 1).get();
       const hasMore = snapshot.docs.length > PATIENT_ORDER_PAGE_SIZE;
       const page = snapshot.docs.slice(0, PATIENT_ORDER_PAGE_SIZE);
-      const orders = page.filter((doc) => ["laboratory", "imaging", "pharmacy", "nursing"].includes(String(doc.get("kind")))).map((doc) => {
+      const orders = page.filter((doc) => ["laboratory", "imaging", "pharmacy", "nursing", "document-print"].includes(String(doc.get("kind")))).map((doc) => {
         const data = doc.data() || {};
         const savedStatus = clean(data.status, 50) || "UNKNOWN";
         const holdExpiresAt = Number(data.holdExpiresAt) || null;
@@ -357,7 +357,7 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
     }
   });
 
-  const nexaPatientRequestDiagnosticCashRefund = onRequest({ region: REGION, maxInstances: 10 }, async (req, res) => {
+  const nexaPatientRequestDiagnosticWalletRefund = onRequest({ region: REGION, maxInstances: 10 }, async (req, res) => {
     if (!setCors(req, res)) return fail(res, 403, "origin-not-allowed", "Origine non autorisée.");
     if (req.method === "OPTIONS") return res.status(204).end();
     if (req.method !== "POST") { res.set("Allow", "POST, OPTIONS"); return fail(res, 405, "method-not-allowed", "Méthode non autorisée."); }
@@ -365,7 +365,7 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
     try {
       const user = await requireUser(req);
       await requireAppCheckToken(req);
-      await enforceUserRateLimit(user.uid, "request-diagnostic-cash-refund", 6, 10 * 60_000);
+      await enforceUserRateLimit(user.uid, "request-diagnostic-wallet-refund", 6, 10 * 60_000);
       const input = bodyOf(req);
       const orderId = clean(input?.orderId, 200);
       if (!/^[A-Za-z0-9_-]{10,200}$/.test(orderId)) throw new ApiError(400, "invalid-refund-resource", "La référence de commande n’est pas valide.");
@@ -379,16 +379,15 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
         const providerRefusedOrder = order.status === "PROVIDER_REFUSED" && order.settlementStatus === "CONFIRMED";
         const paymentReviewRefund = order.status === "PAYMENT_REVIEW_REQUIRED" && order.settlementStatus === "REVIEW_REQUIRED";
         if (!resourceType || (!providerRefusedOrder && !paymentReviewRefund) || order.paymentStatus !== "PAID" || order.refundRequired !== true || order.refundMethod === "NEXA_WALLET") {
-          throw new ApiError(409, "refund-not-eligible", "Cette commande n’est pas encore admissible à une demande de remboursement en espèces.");
+          throw new ApiError(409, "refund-not-eligible", "Cette commande n’est pas encore admissible à une demande de remboursement Wallet.");
         }
         const amount = Number(order.amount);
         const paymentRef = clean(order.moncashPaymentRef, 64);
         if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 10_000_000 || order.currency !== "HTG" || !PAYMENT_REFERENCE_PATTERN.test(paymentRef)) throw new ApiError(409, "refund-payment-invalid", "Le montant ou le paiement de cette commande ne peut pas être vérifié.");
         const paymentRefDoc = db.collection("paymentIntents").doc(paymentRef);
-        const alertsQuery = db.collection("paymentSettlementAlerts").where("resourceId", "==", orderId).limit(100);
         const refundLedgerRef = db.collection("nexaRefundLedger").doc(createHash("sha256").update(`NEXA_REFUND:${resourceType}:${orderId}`).digest("hex"));
-        const [paymentSnapshot, alertsSnapshot, refundSnapshot] = await Promise.all([
-          transaction.get(paymentRefDoc), transaction.get(alertsQuery), transaction.get(refundLedgerRef),
+        const [paymentSnapshot, refundSnapshot] = await Promise.all([
+          transaction.get(paymentRefDoc), transaction.get(refundLedgerRef),
         ]);
         if (refundSnapshot.exists || ["COMPLETED", "REFUNDED"].includes(String(order.refundStatus || "").toUpperCase())) throw new ApiError(409, "refund-already-processed", "Un remboursement a déjà été enregistré pour cette commande.");
         const payment = paymentSnapshot.data() || {};
@@ -396,26 +395,18 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
           payment.resourceType !== resourceType || payment.resourcePath !== orderRef.path || payment.uid !== user.uid || !orderPaymentMatches(order, payment) || payment.currency !== "HTG") {
           throw new ApiError(409, "refund-payment-mismatch", "Le paiement ne correspond pas à cette commande.");
         }
-        const matchingAlerts = alertsSnapshot.docs.filter((alert) => alert.get("resourceType") === resourceType);
-        const activeAlerts = matchingAlerts.filter((alert) => ["open", "in_review"].includes(String(alert.get("status") || "")));
-        const alertRef = activeAlerts[0]?.ref || db.collection("paymentSettlementAlerts").doc(`patient_cash_refund_${resourceType.replaceAll("-", "_")}_${orderId}`);
-        const alreadyRequested = order.requestedRefundMethod === "CASH_MANUAL" && order.refundRequestStatus === "REQUESTED";
+        const alreadyRequested = order.requestedRefundMethod === "NEXA_WALLET" && order.refundRequestStatus === "REQUESTED";
         const now = FieldValue.serverTimestamp();
-        transaction.set(orderRef, { requestedRefundMethod: "CASH_MANUAL", refundRequestStatus: "REQUESTED", refundRequestedAt: now, refundStatus: "PENDING_MANUAL_CASH", updatedAt: now }, { merge: true });
-        if (activeAlerts.length) {
-          activeAlerts.forEach((alert) => transaction.set(alert.ref, { requestedRefundMethod: "CASH_MANUAL", refundRequestedByUid: user.uid, refundRequestedAt: now }, { merge: true }));
-        } else if (!matchingAlerts.some((alert) => alert.id === alertRef.id)) {
-          transaction.create(alertRef, { paymentRef, resourceType, resourceId: orderId, reason: "PATIENT_REQUESTED_CASH_REFUND", requestedRefundMethod: "CASH_MANUAL", refundRequestedByUid: user.uid, refundRequestedAt: now, status: "open", createdAt: now });
-        }
-        transaction.create(auditRef, { actorUid: user.uid, action: "patient_cash_refund_requested", resource: orderRef.path, refundMethod: "CASH_MANUAL", amountMinor: amount * 100, currency: "HTG", createdAt: now });
+        transaction.set(orderRef, { requestedRefundMethod: "NEXA_WALLET", refundRequestStatus: "REQUESTED", refundRequestedAt: now, refundStatus: "PENDING_REVIEW", updatedAt: now }, { merge: true });
+        transaction.create(auditRef, { actorUid: user.uid, action: "patient_wallet_refund_requested", resource: orderRef.path, refundMethod: "NEXA_WALLET", amountMinor: amount * 100, currency: "HTG", createdAt: now });
         return { alreadyRequested };
       });
       res.set("Cache-Control", "no-store, max-age=0");
-      return res.status(200).json({ ok: true, requestedRefundMethod: "CASH_MANUAL", status: "REQUESTED", alreadyRequested: outcome.alreadyRequested });
+      return res.status(200).json({ ok: true, requestedRefundMethod: "NEXA_WALLET", status: "REQUESTED", alreadyRequested: outcome.alreadyRequested });
     } catch (error) {
       if (error instanceof ApiError) return fail(res, error.status, error.code, error.message);
-      logger.error("NEXA diagnostic cash refund request failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
-      return fail(res, 500, "cash-refund-request-failed", "La demande de remboursement en espèces n’a pas pu être enregistrée.");
+      logger.error("NEXA diagnostic Wallet refund request failed", { errorName: error instanceof Error ? error.name : "unknown-error" });
+      return fail(res, 500, "wallet-refund-request-failed", "La demande de remboursement Wallet n’a pas pu être enregistrée.");
     }
   });
 
@@ -435,18 +426,22 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
         const orderSnapshot = await transaction.get(orderRef);
         if (!orderSnapshot.exists || orderSnapshot.get("patientUid") !== user.uid) throw new ApiError(404, "order-not-found", "Cette commande n’est pas accessible.");
         const order = orderSnapshot.data() || {};
-        const resourceType = order.kind === "laboratory" ? "laboratory-order" : order.kind === "imaging" ? "imaging-order" : "";
+        const resourceType = order.kind === "laboratory" ? "laboratory-order" : order.kind === "imaging" ? "imaging-order" : order.kind === "document-print" ? "document-print-order" : "";
         const paymentRef = typeof order.moncashPaymentRef === "string" ? order.moncashPaymentRef : "";
         if (!resourceType || !PAYMENT_REFERENCE_PATTERN.test(paymentRef)) throw new ApiError(409, "order-payment-invalid", "Le paiement de cette commande ne peut pas être vérifié.");
         const paymentRefDoc = db.collection("paymentIntents").doc(paymentRef);
         const walletRef = db.collection("nexaPatientWallets").doc(user.uid);
         const profileRef = db.collection("patientProfiles").doc(user.uid);
+        const providerProfileRef = db.collection("providerProfiles").doc(user.uid);
+        const documentRequestRef = order.kind === "document-print" && /^[A-Za-z0-9-]{20,64}$/.test(clean(order.documentPrintRequestId, 200))
+          ? db.collection("nexaDocumentPrintRequests").doc(order.documentPrintRequestId) : null;
         const ledgerId = createHash("sha256").update(`NEXA_WALLET_ORDER:${orderId}`).digest("hex");
         const ledgerRef = db.collection("nexaWalletLedger").doc(ledgerId);
         const feeLedgerRef = db.collection("nexaTransactionFeeLedger").doc(paymentRef);
         const eventRef = db.collection("nexaOrderEvents").doc();
-        const [paymentSnapshot, walletSnapshot, profileSnapshot, ledgerSnapshot, feeSnapshot] = await Promise.all([
-          transaction.get(paymentRefDoc), transaction.get(walletRef), transaction.get(profileRef), transaction.get(ledgerRef), transaction.get(feeLedgerRef),
+        const [paymentSnapshot, walletSnapshot, profileSnapshot, providerProfileSnapshot, ledgerSnapshot, feeSnapshot, documentRequestSnapshot] = await Promise.all([
+          transaction.get(paymentRefDoc), transaction.get(walletRef), transaction.get(profileRef), transaction.get(providerProfileRef), transaction.get(ledgerRef), transaction.get(feeLedgerRef),
+          documentRequestRef ? transaction.get(documentRequestRef) : Promise.resolve(null),
         ]);
         if (!paymentSnapshot.exists) throw new ApiError(409, "order-payment-invalid", "La référence de paiement n’existe plus.");
         const payment = paymentSnapshot.data() || {};
@@ -474,8 +469,14 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
             payment.status !== "paid" || payment.paymentMethod !== "SMART_WALLET" || !feeLedgerMatches) throw new ApiError(409, "wallet-ledger-conflict", "Le registre du portefeuille et le paiement ne concordent pas.");
           return { paymentRef, alreadyPaid: true, needsSettlement: false, paymentMethod: "SMART_WALLET", orderStatus: clean(order.status, 50) };
         }
-        if (!profileSnapshot.exists || profileSnapshot.get("role") !== "patient" || profileSnapshot.get("profileComplete") !== true) throw new ApiError(403, "complete-patient-profile-required", "Un profil patient complet est requis.");
+        const completePatient = profileSnapshot.exists && profileSnapshot.get("role") === "patient" && profileSnapshot.get("profileComplete") === true;
+        const verifiedDoctor = providerProfileSnapshot?.exists && providerProfileSnapshot.get("type") === "doctor" && providerProfileSnapshot.get("status") === "verified" && providerProfileSnapshot.get("clinicalCredentialsVerified") === true;
+        if (!completePatient && !(order.kind === "document-print" && verifiedDoctor)) throw new ApiError(403, "complete-patient-profile-required", "Un profil patient complet ou un médecin NEXA vérifié est requis.");
         if (order.status !== "PENDING_PAYMENT" || order.paymentStatus !== "PENDING" || order.settlementStatus !== "PENDING" || order.refundRequired === true) throw new ApiError(409, "order-not-payable", "Cette commande n’accepte plus de paiement Wallet.");
+        if (order.kind === "document-print" && (!documentRequestSnapshot?.exists || documentRequestSnapshot.get("status") !== "AWAITING_PAYMENT" ||
+          documentRequestSnapshot.get("requesterUid") !== user.uid || documentRequestSnapshot.get("orderId") !== orderId)) {
+          throw new ApiError(409, "document-request-not-payable", "La demande d’impression n’est plus en attente de paiement.");
+        }
         if (payment.status !== "created" || payment.paymentMethod !== "MONCASH") throw new ApiError(409, "payment-method-already-started", "Un paiement MonCash a déjà commencé. Terminez-le ou demandez une vérification avant de choisir Wallet.");
         if (Number(order.holdExpiresAt || 0) && Number(order.holdExpiresAt) <= Date.now()) throw new ApiError(409, "order-hold-expired", "La retenue de cette commande a expiré. Préparez une nouvelle commande.");
         const wallet = walletSnapshot.data() || {};
@@ -496,6 +497,9 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
         });
         transaction.set(paymentRefDoc, { status: "paid", paymentMethod: "SMART_WALLET", paymentProvider: "nexa-wallet", walletLedgerId: ledgerId, paidAt: now, updatedAt: now }, { merge: true });
         transaction.set(orderRef, { status: "PAID", paymentStatus: "PAID", paymentMethod: "SMART_WALLET", settlementStatus: "CONFIRMED", paidAt: now, updatedAt: now }, { merge: true });
+        if (order.kind === "document-print" && documentRequestRef) transaction.set(documentRequestRef, {
+          status: "IN_PRODUCTION", paidAt: now, paymentMethod: "SMART_WALLET", readyBy: new Date(Date.now() + 48 * 60 * 60_000), updatedAt: now,
+        }, { merge: true });
         transaction.create(eventRef, { orderId, fromStatus: "PENDING_PAYMENT", toStatus: "PAID", action: "WALLET_SETTLED", actorUid: user.uid, createdAt: now });
         return { paymentRef, alreadyPaid: false, needsSettlement: false, paymentMethod: "SMART_WALLET", orderStatus: "PAID", providerUid: clean(order.providerUid, 200), patientUid: user.uid };
       });
@@ -536,20 +540,27 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
     const feeLedgerRef = db.collection("nexaTransactionFeeLedger").doc(paymentRef);
     const eventRef = db.collection("nexaOrderEvents").doc();
     const outcome = await db.runTransaction(async (transaction) => {
-      const [paymentSnapshot, orderSnapshot, alertSnapshot, feeSnapshot] = await Promise.all([
-        transaction.get(paymentRefDoc), transaction.get(orderRef), transaction.get(alertRef), transaction.get(feeLedgerRef),
+      const previewOrder = await transaction.get(orderRef);
+      const printRequestId = clean(previewOrder.get("documentPrintRequestId"), 64);
+      const documentRequestRef = kind === "document-print" && /^[A-Za-z0-9-]{20,64}$/.test(printRequestId)
+        ? db.collection("nexaDocumentPrintRequests").doc(printRequestId) : null;
+      const [paymentSnapshot, alertSnapshot, feeSnapshot, documentRequestSnapshot] = await Promise.all([
+        transaction.get(paymentRefDoc), transaction.get(alertRef), transaction.get(feeLedgerRef),
+        documentRequestRef ? transaction.get(documentRequestRef) : Promise.resolve(null),
       ]);
       if (!paymentSnapshot.exists || paymentSnapshot.get("status") !== "paid" || paymentSnapshot.get("resourcePath") !== resourcePath) return null;
       const payment = paymentSnapshot.data() || {};
-      const order = orderSnapshot.data() || {};
+      const order = previewOrder.data() || {};
       const patientUid = String(payment.uid || "");
       const fee = Number(order.transactionFee || 0);
       const feeMatches = fee === 0 ? !feeSnapshot.exists : feeSnapshot.exists && feeSnapshot.get("paymentRef") === paymentRef &&
         feeSnapshot.get("resourceType") === resourceType && feeSnapshot.get("resourceId") === orderRef.id &&
         Number(feeSnapshot.get("serviceAmountMinor")) === Number(order.amount) * 100 && Number(feeSnapshot.get("amountMinor")) === fee * 100 &&
         feeSnapshot.get("recipient") === "NEXARIS" && feeSnapshot.get("paymentMethod") === "MONCASH" && feeSnapshot.get("status") === "COMPLETED";
-      const matches = orderSnapshot.exists && order.kind === kind && order.patientUid === patientUid && order.moncashPaymentRef === paymentRef &&
-        orderPaymentMatches(order, payment) && order.currency === "HTG" && payment.currency === "HTG";
+      const printRequestMatches = kind !== "document-print" || Boolean(documentRequestSnapshot?.exists && documentRequestSnapshot.get("requesterUid") === patientUid &&
+        documentRequestSnapshot.get("orderId") === orderRef.id && documentRequestSnapshot.get("paymentRef") === paymentRef);
+      const matches = previewOrder.exists && order.kind === kind && order.patientUid === patientUid && order.moncashPaymentRef === paymentRef &&
+        orderPaymentMatches(order, payment) && order.currency === "HTG" && payment.currency === "HTG" && printRequestMatches;
       if (matches && order.status === "PAID" && order.paymentStatus === "PAID" && order.settlementStatus === "CONFIRMED") {
         if (!feeMatches) {
           if (!alertSnapshot.exists) transaction.create(alertRef, { paymentRef, resourceType, resourceId: orderRef.id, reason: "TRANSACTION_FEE_LEDGER_MISMATCH", status: "open", createdAt: FieldValue.serverTimestamp() });
@@ -560,6 +571,10 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
           currency: "HTG", recipient: "NEXARIS", transactionFeeRateBps: Number(order.transactionFeeRateBps) || 0,
           paymentMethod: "MONCASH", status: "COMPLETED", createdAt: FieldValue.serverTimestamp(),
         });
+        if (kind === "document-print" && documentRequestSnapshot.get("status") === "AWAITING_PAYMENT") transaction.set(documentRequestRef, {
+          status: "IN_PRODUCTION", paidAt: order.paidAt || FieldValue.serverTimestamp(), paymentMethod: "MONCASH",
+          readyBy: new Date(Date.now() + 48 * 60 * 60_000), updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
         return null;
       }
       if (!matches || (feeSnapshot.exists && !feeMatches) || order.status !== "PENDING_PAYMENT" || order.paymentStatus !== "PENDING") {
@@ -567,7 +582,7 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
           paymentRef, resourceType, resourceId: orderRef.id, reason: !matches ? "ORDER_PAYMENT_MISMATCH" : "ORDER_NOT_PAYABLE_AT_SETTLEMENT",
           status: "open", createdAt: FieldValue.serverTimestamp(),
         });
-        if (orderSnapshot.exists && order.patientUid === patientUid && order.moncashPaymentRef === paymentRef) transaction.set(orderRef, {
+        if (previewOrder.exists && order.patientUid === patientUid && order.moncashPaymentRef === paymentRef) transaction.set(orderRef, {
           paymentStatus: "PAID", settlementStatus: "REVIEW_REQUIRED", paidAt: order.paidAt || FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
         return { patientUid, providerUid: clean(order.providerUid, 200), orderId: orderRef.id, confirmed: false };
@@ -578,6 +593,10 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
         paymentMethod: "MONCASH", status: "COMPLETED", createdAt: FieldValue.serverTimestamp(),
       });
       transaction.set(orderRef, { paymentStatus: "PAID", status: "PAID", settlementStatus: "CONFIRMED", paidAt: order.paidAt || FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if (kind === "document-print" && documentRequestRef) transaction.set(documentRequestRef, {
+        status: "IN_PRODUCTION", paidAt: order.paidAt || FieldValue.serverTimestamp(), paymentMethod: "MONCASH",
+        readyBy: new Date(Date.now() + 48 * 60 * 60_000), updatedAt: FieldValue.serverTimestamp(),
+      }, { merge: true });
       transaction.create(eventRef, { orderId: orderRef.id, fromStatus: "PENDING_PAYMENT", toStatus: "PAID", action: "MONCASH_SETTLED", actorUid: "system:moncash", createdAt: FieldValue.serverTimestamp() });
       return { patientUid, providerUid: clean(order.providerUid, 200), orderId: orderRef.id, confirmed: true };
     });
@@ -595,5 +614,10 @@ module.exports = function createNexaDiagnosticCommerceFunctions(dependencies) {
     return outcome;
   }
 
-  return { nexaDiagnosticOrderCreate, nexaPatientOrders, nexaDiagnosticOrderWalletPay, nexaPatientRequestDiagnosticCashRefund, settlePaidDiagnosticOrderPayment };
+  return {
+    nexaDiagnosticOrderCreate, nexaPatientOrders, nexaDiagnosticOrderWalletPay,
+    nexaPatientRequestDiagnosticWalletRefund,
+    nexaPatientRequestDiagnosticCashRefund: nexaPatientRequestDiagnosticWalletRefund,
+    settlePaidDiagnosticOrderPayment,
+  };
 };
