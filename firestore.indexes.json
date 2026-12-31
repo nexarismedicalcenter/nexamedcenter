@@ -16,14 +16,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "type", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "providerProfiles",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "type", "order": "ASCENDING" },
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "profilePhotoStatus", "order": "ASCENDING" },
         { "fieldPath": "__name__", "order": "ASCENDING" }
@@ -35,14 +27,6 @@
       "fields": [
         { "fieldPath": "providerType", "order": "ASCENDING" },
         { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "diagnosticOffers",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "publicationStatus", "order": "ASCENDING" },
         { "fieldPath": "__name__", "order": "ASCENDING" }
       ]
     },
@@ -71,22 +55,6 @@
       "fields": [
         { "fieldPath": "patientUid", "order": "ASCENDING" },
         { "fieldPath": "startsAt", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "appointments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "refundRequired", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "appointments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "homeVisitMissionStatus", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
       ]
     },
     {
@@ -282,14 +250,6 @@
       "collectionGroup": "nexaOrders",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "refundRequired", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "nexaOrders",
-      "queryScope": "COLLECTION",
-      "fields": [
         { "fieldPath": "patientUid", "order": "ASCENDING" },
         { "fieldPath": "createdAt", "order": "DESCENDING" }
       ]
@@ -466,14 +426,6 @@
       ]
     },
     {
-      "collectionGroup": "paymentSettlementAlerts",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "adminAuditLogs",
       "queryScope": "COLLECTION",
       "fields": [
@@ -557,14 +509,6 @@
       "fields": [
         { "fieldPath": "publicationStatus", "order": "ASCENDING" },
         { "fieldPath": "providerUid", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "pharmacyProducts",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "publicationStatus", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
       ]
     },
     {
