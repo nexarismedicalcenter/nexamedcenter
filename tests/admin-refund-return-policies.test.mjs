@@ -198,7 +198,7 @@ test("partial Wallet refunds are idempotent and cannot exceed the remaining serv
   assert.equal((await db.collection("nexaPatientWallets").doc(order.patientUid).get()).get("availableMinor"), 100_000);
 });
 
-test("manual cash refunds require a reason and receipt reference and do not credit Wallet", async () => {
+test("manual cash refunds are rejected because every refund must use Wallet", async () => {
   const order = await createSettledOrder({ id: "refund-cash-001", kind: "imaging", amount: 500, transactionFee: 20 });
   const body = {
     resourceType: "imaging-order",
@@ -209,27 +209,12 @@ test("manual cash refunds require a reason and receipt reference and do not cred
     requestId: "refund-request-cash-first-0001",
     confirmAction: true,
   };
-  const missingReceipt = await call(adminEndpoints.nexaAdminPartialServiceRefunds, { body });
-  assert.equal(missingReceipt.statusCode, 400);
-  assert.equal(missingReceipt.body.code, "refund-receipt-required");
+  const result = await call(adminEndpoints.nexaAdminPartialServiceRefunds, { body });
+  assert.equal(result.statusCode, 400);
+  assert.equal(result.body.code, "wallet-only-refunds");
   assert.equal((await db.collection("nexaPatientWallets").doc(order.patientUid).get()).exists, false);
-
-  const valid = await call(adminEndpoints.nexaAdminPartialServiceRefunds, {
-    body: { ...body, receiptReference: "RECU-TEST-2026-001" },
-  });
-  assert.equal(valid.statusCode, 200, JSON.stringify(valid.body));
-  assert.equal(valid.body.refundMethod, "CASH_MANUAL");
-  assert.equal((await db.collection("nexaPatientWallets").doc(order.patientUid).get()).exists, false);
-  const history = await db.collection("nexaOrders").doc(order.id).collection("refunds").get();
-  assert.equal(history.size, 1);
-  assert.equal(history.docs[0].get("receiptReference"), "RECU-TEST-2026-001");
-  assert.equal(history.docs[0].get("reason"), body.reason);
-
-  const duplicateReceipt = await call(adminEndpoints.nexaAdminPartialServiceRefunds, {
-    body: { ...body, receiptReference: "RECU-TEST-2026-001", requestId: "refund-request-cash-second-0001" },
-  });
-  assert.equal(duplicateReceipt.statusCode, 409);
-  assert.equal(duplicateReceipt.body.code, "refund-receipt-already-used");
+  assert.equal((await db.collection("nexaOrders").doc(order.id).collection("refunds").get()).size, 0);
+  assert.equal((await db.collection("nexaRefundLedger").get()).size, 0);
 });
 
 test("pharmacy returns stay quarantined, never restock, and are idempotent", async () => {
